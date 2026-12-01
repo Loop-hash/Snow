@@ -20,35 +20,43 @@ found = i2c.scan()
 print("I2C na SDA=%s, SCL=%s:" % (pin_name(C.I2C_SDA), pin_name(C.I2C_SCL)),
       [hex(a) for a in found])
 
+
+
+def pulled_up(g):
+    """True, jeśli na pinie jest napięcie z zewnątrz (podciąganie z modułu czujnika).
+    Wewnętrzne ściąganie w dół jest słabe, więc wolny pin czyta 0, a podciągnięty 1."""
+    p = Pin(g, Pin.IN, Pin.PULL_DOWN)
+    time.sleep_ms(3)
+    return sum(p.value() for _ in range(10)) == 10
+
+
 if not found:
-    # Czy na liniach SDA/SCL jest napięcie (podciąganie z modułu)? Jeśli tak, moduł jest
-    # podłączony do tych pinów i ma zasilanie - tylko sam czujnik nie odpowiada.
-    hi = [0, 0]
-    for _ in range(20):
-        hi[0] += Pin(C.I2C_SDA, Pin.IN).value()
-        hi[1] += Pin(C.I2C_SCL, Pin.IN).value()
-        time.sleep_ms(2)
     print("\nNikt nie odpowiada na I2C.")
-    if hi[0] == 20 and hi[1] == 20:
+    if pulled_up(C.I2C_SDA) and pulled_up(C.I2C_SCL):
         print("Na SDA i SCL jest napięcie, więc moduł JEST podłączony do tych pinów i ma zasilanie.")
         print("Czujnik po prostu nie gada po I2C. Prawie zawsze winny jest pin CS:")
         print("  -> CS modułu połącz z 3V3 (bez tego czujnik przełącza się na SPI i milczy)")
         print("  -> SDO/SA0 połącz z GND (albo z 3V3) - nie zostawiaj w powietrzu")
-        print("  -> potem odłącz i podłącz zasilanie XIAO, żeby czujnik wystartował od nowa")
+        print("  -> potem odłącz i podłącz USB, żeby czujnik wystartował od nowa")
         raise SystemExit
-    print("Na liniach nie ma napięcia (SDA: %d/20, SCL: %d/20)." % (hi[0], hi[1]))
-    print("Sprawdzam inne pary pinów (kilka sekund)...")
     cands = (2, 3, 4, 5, 6, 7, 8, 10, 20, 21)
+    up = [g for g in cands if g not in (20, 21) and pulled_up(g)]
+    print("Piny z napięciem z modułu:", [pin_name(g) for g in up] or "żaden")
+    if len(up) < 2:
+        print("Moduł czujnika NIE MA ZASILANIA albo nie jest podłączony do XIAO.")
+        print("  -> VCC modułu do 3V3 XIAO, GND modułu do GND XIAO")
+        print("  -> multimetrem: między VCC a GND na module ma być ok. 3,3 V")
+        print("  -> obejrzyj luty, czy żaden nie zwiera sąsiednich pinów")
+        raise SystemExit
     hit = False
-    for sda in cands:
-        for scl in cands:
+    for sda in up:
+        for scl in up:
             if sda == scl:
                 continue
             try:
-                r = SoftI2C(sda=Pin(sda), scl=Pin(scl), freq=100000).scan()
+                r = SoftI2C(sda=Pin(sda), scl=Pin(scl), freq=100000, timeout=1000).scan()
             except Exception:
                 r = []
-            # odpowiedź "wszystkich adresów" to złudzenie: pin SDA wisi w powietrzu
             if r and len(r) < 8:
                 hit = True
                 print("  ZNALEZIONE: SDA=%s  SCL=%s  ->" % (pin_name(sda), pin_name(scl)),
@@ -56,7 +64,7 @@ if not found:
     if hit:
         print("Wpisz te numery GPIO w config.py (I2C_SDA, I2C_SCL) i uruchom test jeszcze raz.")
     else:
-        print("Nic. Sprawdź: zasilanie modułu (VCC do 3V3, GND do GND), luty, pin CS modułu do 3V3.")
+        print("Moduł ma zasilanie, ale czujnik milczy na każdej parze pinów -> CS do 3V3, SDO/SA0 do GND.")
     raise SystemExit
 
 imu_ok = 0x6A in found or 0x6B in found
