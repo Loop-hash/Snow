@@ -21,7 +21,23 @@ print("I2C na SDA=%s, SCL=%s:" % (pin_name(C.I2C_SDA), pin_name(C.I2C_SCL)),
       [hex(a) for a in found])
 
 if not found:
-    print("\nPusto. Sprawdzam inne pary pinów (kilka sekund)...")
+    # Czy na liniach SDA/SCL jest napięcie (podciąganie z modułu)? Jeśli tak, moduł jest
+    # podłączony do tych pinów i ma zasilanie - tylko sam czujnik nie odpowiada.
+    hi = [0, 0]
+    for _ in range(20):
+        hi[0] += Pin(C.I2C_SDA, Pin.IN).value()
+        hi[1] += Pin(C.I2C_SCL, Pin.IN).value()
+        time.sleep_ms(2)
+    print("\nNikt nie odpowiada na I2C.")
+    if hi[0] == 20 and hi[1] == 20:
+        print("Na SDA i SCL jest napięcie, więc moduł JEST podłączony do tych pinów i ma zasilanie.")
+        print("Czujnik po prostu nie gada po I2C. Prawie zawsze winny jest pin CS:")
+        print("  -> CS modułu połącz z 3V3 (bez tego czujnik przełącza się na SPI i milczy)")
+        print("  -> SDO/SA0 połącz z GND (albo z 3V3) - nie zostawiaj w powietrzu")
+        print("  -> potem odłącz i podłącz zasilanie XIAO, żeby czujnik wystartował od nowa")
+        raise SystemExit
+    print("Na liniach nie ma napięcia (SDA: %d/20, SCL: %d/20)." % (hi[0], hi[1]))
+    print("Sprawdzam inne pary pinów (kilka sekund)...")
     cands = (2, 3, 4, 5, 6, 7, 8, 10, 20, 21)
     hit = False
     for sda in cands:
@@ -32,14 +48,15 @@ if not found:
                 r = SoftI2C(sda=Pin(sda), scl=Pin(scl), freq=100000).scan()
             except Exception:
                 r = []
-            if r:
+            # odpowiedź "wszystkich adresów" to złudzenie: pin SDA wisi w powietrzu
+            if r and len(r) < 8:
                 hit = True
                 print("  ZNALEZIONE: SDA=%s  SCL=%s  ->" % (pin_name(sda), pin_name(scl)),
                       [hex(a) for a in r])
     if hit:
         print("Wpisz te numery GPIO w config.py (I2C_SDA, I2C_SCL) i uruchom test jeszcze raz.")
     else:
-        print("Nic. Sprawdź: zasilanie modułu (3V3, GND), luty, pin CS modułu do 3V3.")
+        print("Nic. Sprawdź: zasilanie modułu (VCC do 3V3, GND do GND), luty, pin CS modułu do 3V3.")
     raise SystemExit
 
 imu_ok = 0x6A in found or 0x6B in found
