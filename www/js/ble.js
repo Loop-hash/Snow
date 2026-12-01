@@ -1,0 +1,154 @@
+// Połączenie z urządzeniem Snow przez Bluetooth LE (usługa Nordic UART).
+// Snow wysyła linie JSON, my wysyłamy tekstowe komendy (np. "sync 12", "raw 25").
+import { LineSplitter, parseLine } from './logic.js';
+
+const SVC = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+const RX = '6e400002-b5a3-f393-e0a9-e50e24dcca9e'; // telefon -> Snow
+const TX = '6e400003-b5a3-f393-e0a9-e50e24dcca9e'; // Snow -> telefon
+
+const native = () => window.SnowNative;
+export const hasBle = () => {
+  const n = native();
+  return !!(n && n.Capacitor && n.Capacitor.isNativePlatform && n.Capacitor.isNativePlatform());
+};
+
+export class SnowLink {
+  // onMessage(obj), onState(state), onLog(text)
+  constructor({ onMessage, onState, onLog, deviceId }) {
+    this.onMessage = onMessage;
+    this.onState = onState;
+    this.onLog = onLog || (() => {});
+    this.deviceId = deviceId || null;
+    this.state = 'off';       // off | nodevice | btoff | connecting | connected | disconnected | noble
+    this.wanted = false;      // czy próbujemy utrzymać połączenie
+    this.retry = null;
+    this.ready = false;
+    this.splitter = new LineSplitter((line) => {
+      const d = parseLine(line);
+      if (d) this.onMessage(d);
+      else this.onLog('? ' + line.slice(0, 120));
+    });
+  }
+
+  setState(s) {
+    if (s === this.state) return;
+    this.state = s;
+    this.onState(s);
+  }
+
+  async init() {
+    if (!hasBle()) {
+      this.setState('noble');
+      return false;
+    }
+    try {
+      await native().BleClient.initialize({ androidNeverForLocation: false });
+      this.ready = true;
+    } catch (e) {
+      this.onLog('Bluetooth: ' + (e.message || e));
+      this.setState('noble');
+      return false;
+    }
+    return true;
+  }
+
+  async ensureEnabled() {
+    const B = native().BleClient;
+    try {
+      if (await B.isEnabled()) return true;
+      await B.requestEnable();
+      return await B.isEnabled();
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // Wybór Snowa z listy w okienku systemowym (pierwszy raz albo zmiana urządzenia)
+  async pair() {
+    if (!this.ready && !(await this.init())) return false;
+    if (!(await this.ensureEnabled())) {
+      this.setState('btoff');
+      return false;
+    }
+    const dev = await native().BleClient.requestDevice({ services: [SVC] });
+    await this.disconnect();
+    this.deviceId = dev.deviceId;
+    this.wanted = true;
+    await this.connect();
+    return this.deviceId;
+  }
+
+  async start() {
+    if (!this.ready && !(await this.init())) return;
+    if (!this.deviceId) {
+      this.setState('nodevice');
+      return;
+    }
+    this.wanted = true;
+    await this.connect();
+  }
+
+  async connect() {
+    clearTimeout(this.retry);
+    if (!this.deviceId || this.state === 'connecting' || this.state === 'connected') return;
+    if (!(await this.ensureEnabled())) {
+      this.setState('btoff');
+      this.scheduleRetry(15000);
+      return;
+    }
+    const B = native().BleClient;
+    const id = this.deviceId;
+    this.setState('connecting');
+    try {
+      await B.connect(id, () => this.onDisconnected(), { timeout: 12000 });
+      this.splitter.reset();
+      await B.startNotifications(id, SVC, TX, (dv) => {
+        this.splitter.push(new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength));
+      });
+      this.setState('connected');
+      this.onLog('Połączono ze Snow');
+    } catch (e) {
+      this.onLog('Nie połączono: ' + (e.message || e));
+      try { await B.disconnect(id); } catch (e2) { /* */ }
+      this.setState('disconnected');
+      this.scheduleRetry(6000);
+    }
+  }
+
+  onDisconnected() {
+    this.onLog('Snow rozłączony');
+    this.setState('disconnected');
+    this.scheduleRetry(4000);
+  }
+
+  scheduleRetry(ms) {
+    clearTimeout(this.retry);
+    if (this.wanted && this.deviceId) this.retry = setTimeout(() => this.connect(), ms);
+  }
+
+  async send(cmd) {
+    if (this.state !== 'connected') return false;
+    try {
+      await native().BleClient.write(this.deviceId, SVC, RX, native().textToDataView(cmd + '\n'));
+      return true;
+    } catch (e) {
+      this.onLog('Nie wysłano "' + cmd + '": ' + (e.message || e));
+      return false;
+    }
+  }
+
+  async disconnect() {
+    this.wanted = false;
+    clearTimeout(this.retry);
+    if (this.deviceId && hasBle()) {
+      try { await native().BleClient.disconnect(this.deviceId); } catch (e) { /* */ }
+    }
+    this.setState(this.deviceId ? 'disconnected' : 'nodevice');
+  }
+
+  async forget() {
+    await this.disconnect();
+    this.deviceId = null;
+    this.setState('nodevice');
+  }
+}

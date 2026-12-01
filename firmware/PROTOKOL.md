@@ -1,0 +1,40 @@
+# Snow ↔ telefon: co leci przez Bluetooth
+
+Połączenie: BLE, usługa Nordic UART (`6E400001-…`), nazwa `Snow`.
+Telefon wysyła komendy tekstem, a Snow odpowiada liniami JSON zakończonymi `\n` (jedna linia to jeden komunikat).
+Paczki Bluetooth mogą przeciąć linię w środku, dlatego apka skleja bajty aż do `\n`.
+
+Czas: `ms` to zegar Snowa (milisekundy od włączenia). Gdy apka wyśle `time <ms od 1970>`, każdy komunikat ma też pole `ts`, czyli czas rzeczywisty.
+
+## Wysyłane na żywo (nie zapisywane)
+| `t` | kiedy | pola |
+|---|---|---|
+| `hello` | po połączeniu | `v` wersja, `boot` nr włączenia, `ms`, `seq` ostatni nr raportu, `imu` |
+| `live` | co 1 s | `s` stan (`jazda`/`postoj`/`wyciag`), `e` krawędź [°] (+ palce, − pięty), `g` przeciążenie, `run` nr zjazdu (0 = brak), `rt` czas zjazdu [s], `tn` skręty w zjeździe, opcjonalnie `raw` (min do końca nagrywania surowych danych), `bat` |
+| `state` | zmiana stanu | `s` |
+| `turn` | po każdym skręcie | `s` `T`/`H`, `max` [°], `dur` [s], `c` 0–1 (1 = cięty, 0 = ześlizg), `g` max przeciążenie |
+| `run_start` | początek zjazdu | `n`, `manual` |
+| `run_drop` | fałszywy zjazd anulowany | `n` |
+| `msg` / `status` / `sync_end` / `error` | odpowiedzi na komendy | |
+
+## Raporty (zapisywane w Snow, numerowane `i`, z `b` = nr włączenia)
+- **`run`** – koniec zjazdu. Pola: `n`, `ms` start, `dur` [s], `turns`, `toe`, `heel`, `maxT`, `maxH`, `carve` (% ciętych), `gmax`, `jumps`, `air` (najdłuższy lot), `crash`, `vib` (średnie drgania [g]).
+  Wykresy:
+  - `e5`: krawędź 5×/s
+  - `g1`: max g ×10, co sekundę
+  - `v1`: drgania ×100, co sekundę
+
+  Wykresy zaczynają się `tl0` ms po `ms`. `tl` to lista skrętów `[ms od startu, ±1, max°, czas×10, cięcie%]`.
+- **`jump`** – skok. Pola:
+  - `air`: lot [s]
+  - `h`: wysokość [cm] liczona jak na płaskim
+  - `to` / `ld`: `[nos°, krawędź°]` przy wybiciu i lądowaniu
+  - `spin`: obrót [°]
+  - `imp`: uderzenie [g]
+  - `att`: ułożenie deski co ok. 50 ms
+- **`crash`** – wywrotka (eksperymentalne). Pola: `imp` [g].
+
+Apka pamięta ostatni odebrany numer `i` i po połączeniu wysyła `sync <ten numer>`. Snow dosyła wtedy wszystko nowsze i kończy komunikatem `sync_end`.
+
+## Komendy
+`status`, `start`, `stop`, `cal`, `raw <min>`, `raw off`, `time <ms>`, `sync <nr>`, `files`, `del raw`, `del events`, `help`

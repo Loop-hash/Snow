@@ -1,0 +1,13 @@
+{
+  "appId": "pl.loophash.snow",
+  "appName": "Snow",
+  "webDir": "www",
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  },
+  "android": {
+    "allowMixedContent": false
+  }
+}

@@ -1,0 +1,546 @@
+# Snow - tracker na deskę. XIAO ESP32-C3 + LSM6DS3.
+# Urządzenie nie ma żadnej obsługi: samo wykrywa zjazdy, skręty, skoki i wywrotki,
+# liczy z nich raporty i wysyła gotowe informacje do telefonu (Bluetooth "Snow").
+# Raporty czekają w pamięci, dopóki apka ich nie odbierze. Opis komunikatów: PROTOKOL.md
+#
+# Komendy z telefonu (tekst):
+#   status          - stan urządzenia
+#   start / stop    - ręczny początek / koniec zjazdu (normalnie wykrywa się sam)
+#   cal             - kalibracja: deska płasko, nie ruszać 5 s
+#   raw 30          - nagrywaj surowe dane z czujnika przez 30 min (do testów), "raw off" = stop
+#   time 1764600000000 - aktualny czas z telefonu (ms od 1970), apka wysyła sama
+#   sync 0          - wyślij zapisane raporty o numerze większym niż 0
+#   files           - pliki w pamięci,  del raw / del events - usuń
+#   help
+
+import time
+import os
+import math
+import struct
+import json
+import sys
+from machine import Pin, I2C
+import config as C
+from lsm6ds3 import LSM6DS3, ODR, ACC_SCALE, GYRO_SCALE
+from tracker import Tracker
+from detect import Detector
+
+VERSION = "0.3"
+DATA = "data"
+EVENTS = DATA + "/events.jsonl"
+CAL_FILE = "snow_cal.json"
+STATE_FILE = "snow_state.json"
+HDR_FMT = "<4sBBH" + "f" * 11        # nagłówek pliku surowych danych: 52 B
+SAMPLE = 12                          # 1 próbka: gx gy gz ax ay az (int16)
+MAXN = 40                            # max próbek z jednego odczytu FIFO
+CHUNK = 4096                         # zapis surowych danych paczkami po tyle bajtów
+BYTES_PER_MIN = SAMPLE * ODR * 60
+MIN_FREE = 64 * 1024
+R2D = 180 / math.pi
+
+
+def vnorm(v):
+    return math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+
+
+def vunit(v):
+    n = vnorm(v)
+    return [v[0] / n, v[1] / n, v[2] / n]
+
+
+def exists(path):
+    try:
+        os.stat(path)
+        return True
+    except OSError:
+        return False
+
+
+class Snow:
+    def __init__(self):
+        self.i2c = I2C(0, sda=Pin(C.I2C_SDA), scl=Pin(C.I2C_SCL), freq=C.I2C_FREQ)
+        self.ble = None
+        self.raw_f = None
+
+    # ---------- start ----------
+    def start(self):
+        print("Snow", VERSION)
+        self.sign = 1 if C.EDGE_SIGN >= 0 else -1
+        self.adc = None
+        if C.BAT_PIN is not None:
+            from machine import ADC
+            self.adc = ADC(Pin(C.BAT_PIN))
+            try:
+                self.adc.atten(ADC.ATTN_11DB)
+            except Exception:
+                pass
+        self.imu = LSM6DS3(self.i2c)
+        print("IMU:", self.imu.chip, hex(self.imu.addr), "| FIFO hurtem:", self.imu.burst)
+        if not self.imu.fifo_ok:
+            raise OSError("FIFO w IMU nie zbiera danych")
+        try:
+            from ble_uart import BLEUART
+            self.ble = BLEUART(C.BLE_NAME)
+            print("Bluetooth: widoczny jako", C.BLE_NAME)
+        except Exception as e:
+            print("Bluetooth nie ruszył:", e)
+            self.ble = None
+        try:
+            os.mkdir(DATA)
+        except OSError:
+            pass
+        self.boot, self.seq = 0, 0
+        try:
+            with open(STATE_FILE) as f:
+                d = json.load(f)
+            self.boot, self.seq = int(d["boot"]), int(d["seq"])
+        except Exception:
+            pass
+        self.boot += 1
+        self.save_state()
+
+        self.buf = bytearray(MAXN * SAMPLE)
+        self.bmv = memoryview(self.buf)
+        self.wbuf = bytearray(CHUNK + MAXN * SAMPLE)
+        self.wmv = memoryview(self.wbuf)
+        self.wn = 0
+        self.tr = Tracker(C.FF_G, C.FF_MIN_S)
+        self.det = Detector()
+        self.swapped = False
+        self.up = [0.0, 0.0, 1.0]        # "góra deski" w osiach czujnika (kalibracja)
+        self.load_cal()
+        self.make_frame()
+        self.ef = 0.0
+        self.toff = None                 # różnica: czas telefonu - zegar Snow
+        self.sync = None                 # wysyłanie zapisanych raportów
+        now = time.ticks_ms()
+        self.t_info = self.t_live = now
+        self.raw_end = now
+        self.raw_name = ""
+        self.raw_n = 0
+        self.raw_t0 = now
+        self.raw_flush = now
+        self.bat = None
+        self.free = 0
+        self.free_min = 0
+        self.info()
+        self.boot_cal()
+        print("Gotowy. Start nr %d, zapisanych raportów: %d, wolne: ok. %d min surowych danych."
+              % (self.boot, self.seq, self.free_min))
+
+    # ---------- pliki stanu ----------
+    def save_state(self):
+        try:
+            with open(STATE_FILE, "w") as f:
+                json.dump({"boot": self.boot, "seq": self.seq}, f)
+        except Exception:
+            pass
+
+    def load_cal(self):
+        try:
+            with open(CAL_FILE) as f:
+                d = json.load(f)
+            self.up = [float(x) for x in d["up"]]
+            self.tr.bias = [float(x) for x in d["bias"]]
+        except Exception:
+            pass
+
+    def save_cal(self):
+        try:
+            with open(CAL_FILE, "w") as f:
+                json.dump({"up": self.up, "bias": self.tr.bias}, f)
+        except Exception as e:
+            print("Nie zapisałem kalibracji:", e)
+
+    # ---------- kalibracja ----------
+    def make_frame(self):
+        z = vunit(self.up)
+        n = [float(v) for v in C.NOSE_AXIS]
+        d = n[0] * z[0] + n[1] * z[1] + n[2] * z[2]
+        x = [n[i] - d * z[i] for i in range(3)]
+        if vnorm(x) < 0.3:
+            raise ValueError("NOSE_AXIS prawie pionowo - popraw config.py")
+        x = vunit(x)
+        y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]]
+        self.tr.xb, self.tr.yb, self.tr.zb = x, y, z
+
+    def collect(self, ms):
+        """Zbiera dane przez ms. Zwraca (średnie żyro [LSB], średni akcel [g], czy stało)."""
+        imu = self.imu
+        imu.fifo_restart()
+        s = [0.0] * 6
+        lo = [32767] * 6
+        hi = [-32768] * 6
+        cnt = 0
+        t0 = time.ticks_ms()
+        while time.ticks_diff(time.ticks_ms(), t0) < ms:
+            time.sleep_ms(20)
+            k = imu.read_fifo(self.buf, MAXN)
+            for i in range(k):
+                v = struct.unpack_from("<6h", self.buf, i * SAMPLE)
+                for j in range(6):
+                    x = v[j]
+                    s[j] += x
+                    if x < lo[j]:
+                        lo[j] = x
+                    if x > hi[j]:
+                        hi[j] = x
+                cnt += 1
+        if cnt < 10:
+            return None
+        m = [x / cnt for x in s]
+        # Która trójka to akcelerometr? Na postoju ma |a| = 1 g (ok. 2050 LSB), żyro ~0.
+        one_g = 1 / ACC_SCALE
+        n1, n2 = vnorm(m[0:3]), vnorm(m[3:6])
+        if abs(n2 - one_g) < 0.2 * one_g and n1 < 0.3 * one_g:
+            self.swapped = False
+        elif abs(n1 - one_g) < 0.2 * one_g and n2 < 0.3 * one_g:
+            self.swapped = True
+        gi, ai = (3, 0) if self.swapped else (0, 3)
+        self.tr.gi, self.tr.ai = gi, ai
+        spread = max(hi[gi + j] - lo[gi + j] for j in range(3)) * GYRO_SCALE
+        acc = [m[ai + j] * ACC_SCALE for j in range(3)]
+        an = vnorm(acc)
+        still = spread < 6.0 and 0.9 < an < 1.1
+        return [m[gi + j] for j in range(3)], acc, still
+
+    def boot_cal(self):
+        print("Kalibracja żyroskopu - nie ruszaj przez 2 s...")
+        r = self.collect(1500)
+        if r is None:
+            raise OSError("IMU nie daje danych")
+        g, a, still = r
+        if still:
+            self.tr.bias = g
+            self.save_cal()
+            print("Żyroskop skalibrowany. Dryf [°/s]: %.2f %.2f %.2f" %
+                  tuple(x * GYRO_SCALE for x in g))
+        else:
+            print("Ruszało się - biorę zapisaną kalibrację żyroskopu.")
+        if vnorm(a) > 0.5:
+            self.tr.u = vunit(a)
+            self.tr.al = list(a)
+
+    def calibrate_flat(self):
+        if self.det.run is not None or self.raw_f:
+            self.say("Nie kalibruję w trakcie zjazdu ani nagrywania raw")
+            return
+        self.say("Kalibracja: deska płasko, nie ruszaj 5 s...")
+        time.sleep_ms(2000)
+        r = self.collect(3000)
+        if r and r[2]:
+            g, a, _ = r
+            self.up = vunit(a)
+            self.tr.bias = g
+            self.make_frame()
+            self.tr.u = vunit(a)
+            self.tr.al = list(a)
+            self.ef = 0.0
+            self.save_cal()
+            self.say("Kalibracja OK")
+        else:
+            self.say("Kalibracja nieudana - coś się ruszało, spróbuj jeszcze raz")
+
+    # ---------- wysyłanie ----------
+    def say(self, txt):
+        # do telefonu bez polskich znaków (paczki Bluetooth mogą je przeciąć w połowie)
+        for a, b in zip("ąćęłńóśźżĄĆĘŁŃÓŚŹŻ", "acelnoszzACELNOSZZ"):
+            txt = txt.replace(a, b)
+        self.publish({"t": "msg", "msg": txt})
+
+    def publish(self, d, store=False):
+        """Wysyła komunikat do telefonu; store=True - zapisuje go też w pamięci (raporty)."""
+        if self.toff is not None and "ms" in d:
+            d["ts"] = d["ms"] + self.toff
+        if store:
+            self.seq += 1
+            line = '{"i":%d,"b":%d,%s' % (self.seq, self.boot, json.dumps(d)[1:])
+            try:
+                with open(EVENTS, "a") as f:
+                    f.write(line + "\n")
+                self.save_state()
+            except Exception as e:
+                print("Nie zapisałem raportu:", e)
+        else:
+            line = json.dumps(d)
+        if d["t"] != "live" or C.LIVE_PRINT:
+            print(line if len(line) < 160 else line[:150] + " ...")
+        if self.ble and self.ble.connected():
+            self.ble.send(line + "\n")
+
+    def live(self, now):
+        det = self.det
+        r = det.run
+        d = {"t": "live", "ms": now, "s": det.act, "e": int(self.ef), "g": round(self.tr.g_now(), 1),
+             "run": r["n"] if r else 0,
+             "rt": time.ticks_diff(now, r["ms"]) // 1000 if r else 0,
+             "tn": len(r["turns"]) if r else 0}
+        if self.raw_f:
+            d["raw"] = max(0, time.ticks_diff(self.raw_end, now) // 60000 + 1)
+        if self.bat is not None:
+            d["bat"] = self.bat
+        self.publish(d)
+
+    def hello(self):
+        self.publish({"t": "hello", "v": VERSION, "boot": self.boot, "ms": time.ticks_ms(),
+                      "seq": self.seq, "imu": self.imu.chip})
+
+    # ---------- surowe dane ----------
+    def raw_start(self, minutes):
+        if self.raw_f:
+            self.raw_end = time.ticks_add(time.ticks_ms(), minutes * 60000)
+            self.say("Surowe dane: przedłużam do %d min od teraz" % minutes)
+            return
+        self.info()
+        if self.free < 2 * MIN_FREE:
+            self.say("Pamięć pełna - usuń stare surowe dane (del raw)")
+            return
+        mx = 0
+        for nm in os.listdir(DATA):
+            if nm.startswith("raw_") and nm.endswith(".bin"):
+                try:
+                    mx = max(mx, int(nm[4:-4]))
+                except ValueError:
+                    pass
+        self.raw_name = "raw_%03d" % (mx + 1)
+        f = open("%s/%s.bin" % (DATA, self.raw_name), "wb")
+        flags = (1 if self.swapped else 0) | (2 if self.sign < 0 else 0)
+        n = [float(v) for v in C.NOSE_AXIS]
+        b = [x * GYRO_SCALE for x in self.tr.bias]
+        f.write(struct.pack(HDR_FMT, b"SNOW", 1, flags, ODR, ACC_SCALE, GYRO_SCALE,
+                            self.up[0], self.up[1], self.up[2], n[0], n[1], n[2],
+                            b[0], b[1], b[2]))
+        now = time.ticks_ms()
+        self.raw_f = f
+        self.wn = 0
+        self.raw_n = 0
+        self.raw_t0 = self.raw_flush = now
+        self.raw_end = time.ticks_add(now, minutes * 60000)
+        self.say("Surowe dane: nagrywam %d min do %s (miejsca na ok. %d min)"
+                 % (minutes, self.raw_name, self.free_min))
+
+    def raw_store(self, k):
+        L = k * SAMPLE
+        self.wmv[self.wn:self.wn + L] = self.bmv[:L]
+        self.wn += L
+        self.raw_n += k
+        if self.wn >= CHUNK:
+            self.raw_f.write(self.wmv[:self.wn])
+            self.wn = 0
+
+    def raw_stop(self, why=""):
+        f = self.raw_f
+        if not f:
+            return
+        self.raw_f = None
+        dur = time.ticks_diff(time.ticks_ms(), self.raw_t0)
+        try:
+            if self.wn:
+                f.write(self.wmv[:self.wn])
+            self.wn = 0
+            f.write(struct.pack("<4sII", b"SEND", self.raw_n, dur))
+        finally:
+            f.close()
+        self.say("Surowe dane: koniec %s (%d:%02d)%s" % (self.raw_name, dur // 60000,
+                                                       dur // 1000 % 60, why))
+
+    # ---------- komendy z telefonu ----------
+    def command(self, c):
+        now = time.ticks_ms()
+        p = c.split()
+        cmd = p[0].lower()
+        arg = p[1].lower() if len(p) > 1 else ""
+        if cmd == "start":
+            if not self.det.start_run(now, now, manual=True):
+                self.say("Zjazd już trwa")
+        elif cmd == "stop":
+            if not self.det.end_run(now):
+                self.say("Nie ma trwającego zjazdu")
+        elif cmd in ("status", "s"):
+            d = {"t": "status", "v": VERSION, "boot": self.boot, "seq": self.seq, "s": self.det.act,
+                 "run": self.det.run["n"] if self.det.run else 0, "runs": self.det.runs,
+                 "free_min": self.free_min, "raw": self.raw_name if self.raw_f else "",
+                 "imu": self.imu.chip, "overruns": self.imu.overruns, "synced": self.toff is not None}
+            if self.bat is not None:
+                d["bat"] = self.bat
+            self.publish(d)
+        elif cmd == "cal":
+            self.calibrate_flat()
+        elif cmd == "raw":
+            if arg in ("off", "stop", "0"):
+                if self.raw_f:
+                    self.raw_stop()
+                else:
+                    self.say("Surowe dane nie są nagrywane")
+            else:
+                try:
+                    m = int(arg)
+                except ValueError:
+                    self.say("Podaj minuty, np. raw 30")
+                    return
+                self.raw_start(max(1, min(m, 120)))
+        elif cmd == "time":
+            try:
+                self.toff = int(arg) - now
+                self.say("Czas zsynchronizowany")
+            except ValueError:
+                self.say("time <ms od 1970>")
+        elif cmd == "sync":
+            try:
+                self.sync = [int(arg) if arg else 0, 0]
+            except ValueError:
+                self.say("sync <numer>")
+        elif cmd == "files":
+            names = sorted(os.listdir(DATA))
+            for n in names:
+                self.say("%s %d kB" % (n, os.stat("%s/%s" % (DATA, n))[6] // 1024))
+            self.info()
+            self.say("plików %d, wolne ok. %d kB" % (len(names), self.free // 1024))
+        elif cmd == "del":
+            if arg == "raw":
+                k = 0
+                for n in os.listdir(DATA):
+                    if n.startswith("raw_") and not (self.raw_f and n.startswith(self.raw_name)):
+                        os.remove("%s/%s" % (DATA, n))
+                        k += 1
+                self.say("Usunięte surowe pliki: %d" % k)
+            elif arg == "events":
+                if exists(EVENTS):
+                    os.remove(EVENTS)
+                self.say("Usunięte zapisane raporty (numeracja leci dalej od %d)" % self.seq)
+            else:
+                self.say("del raw  albo  del events")
+        elif cmd == "help":
+            self.say("status start stop cal raw<min> raw_off time sync<nr> files del")
+        else:
+            self.say("Nie znam komendy: %s (help)" % c)
+
+    def pump_sync(self):
+        """Wysyła zapisane raporty po kilka na obieg pętli (żeby nie zapchać pamięci)."""
+        sy = self.sync
+        if not self.ble.connected():
+            self.sync = None
+            return
+        if self.ble.busy():
+            return
+        try:
+            f = open(EVENTS)
+        except OSError:
+            f = None
+        done = True
+        if f:
+            f.seek(sy[1])
+            for _ in range(3):
+                line = f.readline()
+                if not line:
+                    break
+                done = False
+                try:
+                    i = int(line[5:line.index(",")])
+                except ValueError:
+                    i = 0
+                if i > sy[0]:
+                    self.ble.send(line if line.endswith("\n") else line + "\n")
+            sy[1] = f.tell()
+            f.close()
+        if done:
+            self.sync = None
+            self.publish({"t": "sync_end", "seq": self.seq})
+
+    # ---------- pozostałe ----------
+    def info(self):
+        try:
+            st = os.statvfs("/")
+            self.free = st[0] * st[3]
+        except Exception:
+            self.free = 0
+        self.free_min = self.free // BYTES_PER_MIN
+        if self.adc:
+            try:
+                v = self.adc.read_uv() * C.BAT_DIVIDER / 1e6
+                self.bat = max(0, min(100, int((v - 3.3) / 0.9 * 100)))
+            except Exception:
+                self.bat = None
+
+    # ---------- pętla główna ----------
+    def loop(self):
+        imu, tr, det, ble = self.imu, self.tr, self.det, self.ble
+        while True:
+            k = imu.read_fifo(self.buf, MAXN)
+            while k:
+                tr.process(self.buf, k)
+                if self.raw_f:
+                    self.raw_store(k)
+                if k < MAXN:
+                    break
+                k = imu.read_fifo(self.buf, MAXN)
+            now = time.ticks_ms()
+            self.ef += (tr.edge() * self.sign - self.ef) * 0.3
+            gpk, wpk = tr.take_peaks()
+            det.update(now, self.ef, tr.g_now(), tr.vib(), tr.mot * R2D, gpk, wpk,
+                       tr.tilt(), tr.ff > 0)
+            while tr.jumps:
+                fl = tr.jumps.pop(0)
+                t0 = time.ticks_add(now, -int((tr.n - fl["i0"]) * 1000 / ODR))
+                det.jump(now, t0, fl, self.sign)
+            for d, store in det.out:
+                self.publish(d, store)
+            del det.out[:]
+            if ble:
+                if ble.just_connected:
+                    ble.just_connected = False
+                    self.hello()
+                while ble.inbox:
+                    self.command(ble.inbox.pop(0))
+                if self.sync:
+                    self.pump_sync()
+                ble.pump()
+            if time.ticks_diff(now, self.t_live) >= 1000:
+                self.t_live = now
+                self.live(now)
+            if self.raw_f:
+                if time.ticks_diff(now, self.raw_end) >= 0:
+                    self.raw_stop()
+                elif time.ticks_diff(now, self.raw_flush) > 5000:
+                    self.raw_flush = now
+                    self.raw_f.flush()
+            if time.ticks_diff(now, self.t_info) > 5000:
+                self.t_info = now
+                self.info()
+                if self.raw_f and self.free < MIN_FREE:
+                    self.raw_stop(" - pamięć pełna")
+            time.sleep_ms(15)
+
+
+def run():
+    s = None
+    try:
+        s = Snow()
+        s.start()
+        s.loop()
+    except KeyboardInterrupt:
+        print("Snow: zatrzymany")
+    except Exception as e:
+        sys.print_exception(e)
+        try:
+            with open("error.txt", "w") as f:
+                sys.print_exception(e, f)
+        except Exception:
+            pass
+        if s is not None and s.ble:
+            try:
+                s.ble.send(json.dumps({"t": "error", "msg": str(e)}) + "\n")
+                for _ in range(20):
+                    s.ble.pump()
+                    time.sleep_ms(20)
+            except Exception:
+                pass
+    finally:
+        if s is not None and s.raw_f:
+            try:
+                s.raw_stop()
+            except Exception:
+                pass
+
+
+run()
