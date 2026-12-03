@@ -13,6 +13,8 @@ t0 = time.ticks_ms()
 t_live = t0
 toff = None
 was = False
+hello_at = None
+hello_n = 0
 
 
 def send(d):
@@ -28,8 +30,17 @@ while True:
         print("POŁĄCZONO z telefonem" if on else "rozłączono")
         was = on
     if ble.just_connected:
+        # telefon włącza nasłuch chwilę po połączeniu - hello po 0,7 s, powtarzane aż przyjdzie 'time'
         ble.just_connected = False
-        send({"t": "hello", "v": "ble-test", "boot": 0, "ms": now, "seq": 0, "imu": "brak (test BLE)"})
+        hello_at, hello_n = time.ticks_add(now, 700), 0
+    if hello_at is not None and time.ticks_diff(now, hello_at) >= 0:
+        if on and hello_n < 10:
+            send({"t": "hello", "v": "ble-test", "boot": 0, "ms": now, "seq": 0, "imu": "brak (test BLE)"})
+            print("wysłano hello (%d)" % (hello_n + 1))
+            hello_n += 1
+            hello_at = time.ticks_add(now, 1500)
+        else:
+            hello_at = None
     while ble.inbox:
         c = ble.inbox.pop(0)
         print("komenda z telefonu:", c)
@@ -37,6 +48,7 @@ while True:
         cmd = p[0].lower() if p else ""
         if cmd == "time" and len(p) > 1:
             toff = int(p[1]) - now
+            hello_at = None
             send({"t": "msg", "msg": "Zegar zsynchronizowany z telefonem"})
         elif cmd == "sync":
             send({"t": "sync_end", "seq": 0})

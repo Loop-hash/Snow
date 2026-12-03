@@ -112,6 +112,8 @@ class Snow:
         self.make_frame()
         self.ef = 0.0
         self.toff = None                 # różnica: czas telefonu - zegar Snow
+        self.hello_at = None             # kiedy (ponownie) wysłać hello
+        self.hello_n = 0
         self.sync = None                 # wysyłanie zapisanych raportów
         now = time.ticks_ms()
         self.t_info = self.t_live = now
@@ -382,9 +384,12 @@ class Snow:
         elif cmd == "time":
             try:
                 self.toff = int(arg) - now
+                self.hello_at = None
                 self.say("Czas zsynchronizowany")
             except ValueError:
                 self.say("time <ms od 1970>")
+        elif cmd == "hello":
+            self.hello()
         elif cmd == "sync":
             try:
                 self.sync = [int(arg) if arg else 0, 0]
@@ -488,8 +493,18 @@ class Snow:
             del det.out[:]
             if ble:
                 if ble.just_connected:
+                    # telefon włącza nasłuch chwilę po połączeniu - hello wysłane od razu
+                    # by przepadło. Wysyłamy po 0,7 s i powtarzamy, aż apka odpowie 'time'.
                     ble.just_connected = False
-                    self.hello()
+                    self.hello_at = time.ticks_add(now, 700)
+                    self.hello_n = 0
+                if self.hello_at is not None and time.ticks_diff(now, self.hello_at) >= 0:
+                    if ble.connected() and self.hello_n < 10:
+                        self.hello()
+                        self.hello_n += 1
+                        self.hello_at = time.ticks_add(now, 1500)
+                    else:
+                        self.hello_at = None
                 while ble.inbox:
                     self.command(ble.inbox.pop(0))
                 if self.sync:

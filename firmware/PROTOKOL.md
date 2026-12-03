@@ -9,7 +9,7 @@ Czas: `ms` to zegar Snowa (milisekundy od włączenia). Gdy apka wyśle `time <m
 ## Wysyłane na żywo (nie zapisywane)
 | `t` | kiedy | pola |
 |---|---|---|
-| `hello` | po połączeniu | `v` wersja, `boot` nr włączenia, `ms`, `seq` ostatni nr raportu, `imu` |
+| `hello` | 0,7 s po połączeniu, powtarzane co 1,5 s (max 10×), aż apka wyśle `time` | `v` wersja, `boot` nr włączenia, `ms`, `seq` ostatni nr raportu, `imu` |
 | `live` | co 1 s | `s` stan (`jazda`/`postoj`/`wyciag`), `e` krawędź [°] (+ palce, − pięty), `g` przeciążenie, `run` nr zjazdu (0 = brak), `rt` czas zjazdu [s], `tn` skręty w zjeździe, opcjonalnie `raw` (min do końca nagrywania surowych danych), `bat` |
 | `state` | zmiana stanu | `s` |
 | `turn` | po każdym skręcie | `s` `T`/`H`, `max` [°], `dur` [s], `c` 0–1 (1 = cięty, 0 = ześlizg), `g` max przeciążenie |
@@ -37,4 +37,4 @@ Czas: `ms` to zegar Snowa (milisekundy od włączenia). Gdy apka wyśle `time <m
 Apka pamięta ostatni odebrany numer `i` i po połączeniu wysyła `sync <ten numer>`. Snow dosyła wtedy wszystko nowsze i kończy komunikatem `sync_end`.
 
 ## Komendy
-`status`, `start`, `stop`, `cal`, `raw <min>`, `raw off`, `time <ms>`, `sync <nr>`, `files`, `del raw`, `del events`, `help`
+`hello`, `status`, `start`, `stop`, `cal`, `raw <min>`, `raw off`, `time <ms>`, `sync <nr>`, `files`, `del raw`, `del events`, `help`
