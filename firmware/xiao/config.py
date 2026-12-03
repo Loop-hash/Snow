@@ -3,7 +3,7 @@
 # --- Piny (Seeed XIAO ESP32-C3) ---
 I2C_SDA = 6          # GPIO6 = D4
 I2C_SCL = 7          # GPIO7 = D5
-I2C_FREQ = 400000
+I2C_FREQ = 100000      # 100 kHz: pewniej przy przewodach; FIFO 104 Hz i tak zajmuje <15% magistrali
 
 # --- Telefon (Bluetooth) ---
 BLE_NAME = "Snow"    # pod tą nazwą widać go w telefonie
