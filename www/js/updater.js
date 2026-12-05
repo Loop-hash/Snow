@@ -84,8 +84,13 @@ export async function applyUpdate(u, onEvent = () => {}) {
   try {
     const sameNative = !!(u.web && u.native && info.native && u.native === info.native);
     if (sameNative && Number(info.badWeb) !== Number(u.build)) {
-      await p.applyWeb({ url: u.web.url, size: u.web.size || 0, build: Number(u.build) });
-      return 'web';
+      try {
+        await p.applyWeb({ url: u.web.url, size: u.web.size || 0, build: Number(u.build) });
+        return 'web';
+      } catch (e) {
+        // sama strona się nie wgrała: bierzemy całe APK, ono zawsze ma komplet
+        onEvent({ type: 'status', message: 'Pobieram pełną wersję apki…' });
+      }
     }
     if (!u.apk) throw new Error('Brak pliku APK w wydaniu.');
     let can = true;

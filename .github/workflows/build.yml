@@ -48,6 +48,8 @@ jobs:
           echo "NATIVE=$NATIVE" >> "$GITHUB_ENV"
           (cd www && zip -qrX ../snow-www.zip .)
           ls -la snow-www.zip
+          # to samo sprawdza UpdaterPlugin.applyWeb w telefonie
+          unzip -l snow-www.zip | grep -qE ' index\.html$' && unzip -l snow-www.zip | grep -qE ' js/app\.js$'
 
       - name: Stały klucz podpisu (aktualizacje bez odinstalowywania)
         run: |

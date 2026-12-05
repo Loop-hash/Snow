@@ -146,7 +146,7 @@ public class UpdaterPlugin extends Plugin {
                 zip.delete();
                 String cur = bridge.getServerBasePath();
                 boolean curIsFile = cur != null && cur.startsWith("/");
-                if (!new File(tmp, "index.html").exists() || !new File(tmp, "app.js").exists()) {
+                if (!new File(tmp, "index.html").exists() || !new File(tmp, "js/app.js").exists()) {
                     throw new Exception("niepełna paczka");
                 }
                 deleteRec(dir);
