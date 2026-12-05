@@ -175,3 +175,31 @@ export function airArc(frac) {
     ${f > 0.01 ? `<path d="M6 40 A54 34 0 0 1 ${r1(x)} ${r1(y)}" fill="none" stroke="${C.violet}" stroke-width="10" stroke-linecap="round"/>` : ''}
   </svg>`;
 }
+
+// Łyżwy: kroki na minutę co 5 s (słupki) i znaczniki końca kółek
+export function cadChart(s) {
+  const W = 330; const top = 16; const bot = 150;
+  const k5 = s.k5 || [];
+  const dur = Math.max(5, s.dur || k5.length * 5);
+  const X = (sec) => r1(Math.max(0, Math.min(W, (sec / dur) * W)));
+  const cmax = Math.max(120, ...k5.map((v) => v * 12));
+  const bw = Math.max(1.5, (5 / dur) * W - 1);
+  let body = k5.map((v, i) => {
+    const c = v * 12;
+    const h = (c / cmax) * (bot - top);
+    const col = c >= 130 ? C.orange : c >= 80 ? C.lime : C.violet;
+    return c ? `<rect x="${X(i * 5)}" y="${r1(bot - h)}" width="${r1(bw)}" height="${r1(h)}" rx="1" fill="${col}"/>` : '';
+  }).join('');
+  for (const x of s.laps || []) {
+    const e = (x.t - s.tsr) / 1000 + x.dur;
+    body += `<line x1="${X(e)}" y1="158" x2="${X(e)}" y2="168" stroke="${C.toe}" stroke-width="2" stroke-linecap="round"/>`;
+  }
+  return `<svg viewBox="0 0 ${W} 190" width="100%" role="img" aria-label="Kroki na minutę w czasie jazdy">
+    ${body}
+    <text x="2" y="10" fill="${C.dim}" font-size="9" font-weight="700" font-family="Manrope">max ${Math.round(cmax)} kroków/min</text>
+    <line x1="0" y1="${bot}" x2="${W}" y2="${bot}" stroke="${C.line}" stroke-width="1"/>
+    <text x="0" y="186" fill="${C.dim}" font-size="10" font-weight="600" font-family="Manrope">0:00</text>
+    <text x="${W / 2}" y="186" text-anchor="middle" fill="${C.toe}" font-size="10" font-weight="700" font-family="Manrope">| koniec kółka</text>
+    <text x="${W}" y="186" text-anchor="end" fill="${C.dim}" font-size="10" font-weight="600" font-family="Manrope">${fmtDur(dur)}</text>
+  </svg>`;
+}

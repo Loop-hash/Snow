@@ -1,6 +1,7 @@
-// Snow — apka do trackera na deskę. Ekrany: Dzień, Zjazd, Mapa, Ustawienia.
+// Snow — apka do trackera na deskę (i łyżwy). Ekrany: Dzień, Zjazd / Jazda, Mapa, Ustawienia.
 import {
   resolveTs, dayKey, daySummary, fmtNum, fmtDur, fmtClock, fmtDate, plural, runTip, coachRunText, coachJumpText,
+  skateSummary, skateTip, coachSkateText, coachLapText, SRC_TXT, SK_STRIDE, skSpeed,
 } from './logic.js';
 import * as store from './store.js';
 import { SnowLink, hasBle } from './ble.js';
@@ -15,7 +16,10 @@ const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const S = {
-  view: 'day',            // day | run | map | settings
+  view: 'day',            // day | run | skate | map | settings
+  mode: store.getSetting('mode', 'snow'),   // snow = deska, skate = łyżwy (prawdziwy stan mówi Snow w hello)
+  skKey: null,            // wybrana jazda na łyżwach
+  sk: null,               // podsumowanie łyżew z dnia
   day: dayKey(Date.now()),
   runKey: null,           // wybrany zjazd
   chart: 'e',             // e = kąt, g = przeciążenia
@@ -33,7 +37,21 @@ const settings = {
   coach: store.getSetting('coach', true),
   gps: store.getSetting('gps', true),
   rawMin: store.getSetting('rawMin', 25),
+  skLap: store.getSetting('skLap', 0),            // długość kółka na lodowisku [m], 0 = nie wiem
+  coachLaps: store.getSetting('coachLaps', false),
 };
+function skOpts() {
+  const c = store.getSetting('skStride', null);
+  return { lapM: settings.skLap, strideM: c ? c.L : 0, cadRef: c ? c.cad : 0 };
+}
+function setMode(m) {
+  if ((m !== 'skate' && m !== 'snow') || S.mode === m) return;
+  S.mode = m;
+  store.setSetting('mode', m);
+  if (S.view === 'run' && m === 'skate') S.view = 'skate';
+  else if (S.view === 'skate' && m === 'snow') S.view = 'run';
+  render();
+}
 let lastSeq = store.getSetting('lastSeq', 0);
 // sen Snowa: null = nie śpi, 'asleep' = śpi (sam albo z apki), 'waking' = apka próbuje go obudzić
 S.sleep = store.getSetting('snowSleep', null);
@@ -208,6 +226,7 @@ async function onMessage(d) {
         store.setSetting('lastSeq', 0);
       }
       log(`Snow ${d.v}, włączenie ${d.boot}, raportów ${d.seq}`);
+      if (d.mode) setMode(d.mode);
       if (S.view === 'settings') render();
       await link.send('time ' + Date.now());
       await link.send('sync ' + lastSeq);
@@ -222,17 +241,28 @@ async function onMessage(d) {
       log('Stan: ' + d.s);
       break;
     case 'run_start':
-      log(`Zjazd się zaczął${d.manual ? ' (ręcznie)' : ''}`);
+      log(`${d.m === 'sk' ? 'Jazda na łyżwach się zaczęła' : 'Zjazd się zaczął'}${d.manual ? ' (ręcznie)' : ''}`);
+      break;
+    case 'lap':
+      log(`Kółko ${d.n}: ${fmtNum(d.dur, 0)} s, ${d.st} ${plural(d.st, ['krok', 'kroki', 'kroków'])}`);
+      if (settings.coachLaps) coach.say(coachLapText(d, settings.skLap));
+      break;
+    case 'fall':
+      log(`Upadek (${fmtNum(d.imp, 1)} g)`);
+      break;
+    case 'mode':
+      setMode(d.mode);
       break;
     case 'turn':
       break;
     case 'run':
     case 'jump':
     case 'crash':
+    case 'skate':
       await onReport(d);
       break;
     case 'run_drop':
-      log('Krótki fałszywy zjazd pominięty');
+      log(d.m === 'sk' ? 'Krótka fałszywa jazda pominięta' : 'Krótki fałszywy zjazd pominięty');
       break;
     case 'msg':
       log('Snow: ' + d.msg);
@@ -240,12 +270,14 @@ async function onMessage(d) {
       break;
     case 'status':
       S.status = d;
+      if (d.mode) setMode(d.mode);
       if (S.view === 'settings') render();
       break;
     case 'sync_end':
       log(`Raporty aktualne (ostatni nr ${d.seq})`);
       break;
     case 'cal':
+      if (d.step === 'gyro') toast(d.ok ? 'Żyroskop skalibrowany' : 'Snow się ruszał. Połóż go na czymś stabilnym i spróbuj jeszcze raz.');
       S.cal.busy = null; S.cal[d.step] = !!d.ok;
       if (d.step === 'flat' && d.nose === false) S.cal.nose = null;
       if (d.step === 'nose' && d.ok && S.hello) S.hello.nose = true;
@@ -293,21 +325,31 @@ async function onReport(d) {
   const end = tsr + (d.dur || 0) * 1000;
   const fresh = Date.now() - end < 180000;
   log(d.t === 'run' ? `Raport zjazdu: ${d.turns} skrętów, ${fmtDur(d.dur)}`
+    : d.t === 'skate' ? `Raport jazdy na łyżwach: ${d.st} ${plural(d.st, ['krok', 'kroki', 'kroków'])}, ${d.lapn || 0} ${plural(d.lapn || 0, ['kółko', 'kółka', 'kółek'])}, ${fmtDur(d.dur)}`
     : d.t === 'jump' ? `Skok: lot ${fmtNum(d.air, 2)} s` : `Wywrotka (${fmtNum(d.imp, 1)} g)`);
   if (rep.day === S.day) await loadDay();
   if (fresh) {
     if (d.t === 'run') {
       const run = S.sum && S.sum.runs.find((r) => r.key === rep.key);
       coach.say(coachRunText(run || rep, run ? run.no : (S.sum ? S.sum.count : 1)));
+    } else if (d.t === 'skate') {
+      const sk = S.sk && S.sk.ses.find((r) => r.key === rep.key);
+      coach.say(coachSkateText(sk || rep, sk ? sk.no : 1));
     } else if (d.t === 'jump') coach.say(coachJumpText(d));
   }
-  if (S.view === 'day' || S.view === 'run') render();
+  if (S.view === 'day' || S.view === 'run' || S.view === 'skate') render();
 }
 
 async function loadDay() {
   const [reps, pts, days] = await Promise.all([store.reportsOfDay(S.day), store.gpsOfDay(S.day), store.allDays()]);
   S.sum = daySummary(reps, pts);
+  S.sk = skateSummary(reps, pts, skOpts());
   S.days = days;
+  if (S.sk.strideCal) {           // długość kroku z kółek / GPS: przyda się w hali bez znanego kółka
+    const L = Math.round(S.sk.strideCal * 100) / 100;
+    const old = store.getSetting('skStride', null);
+    if (!old || old.L !== L) store.setSetting('skStride', { L, cad: Math.round(S.sk.cadCal || 0) });
+  }
 }
 
 // ---------- widok: Dzień ----------
@@ -336,6 +378,53 @@ function liveCard() {
   </section>`;
 }
 
+function liveCardSk() {
+  return `<section class="card live" id="liveCard">
+    <div class="live-top"><span class="pill" id="liveState">–</span><span class="live-raw" id="liveRaw" hidden></span></div>
+    <div class="sk-live">
+      <div id="skRing">${ch.bigRing('0', 0, '#8EC9F5', 'kółka')}</div>
+      <div class="col"><span class="huge" id="skSteps">–</span><span class="dim2">kroków</span><span class="dim" id="skLapT">kółko w trakcie</span></div>
+    </div>
+    <div class="live-stats">
+      <div><small>jazda</small><b id="liveRun">–</b></div>
+      <div><small>kroki/min</small><b id="skCad">–</b></div>
+      <div><small>prędkość</small><b id="liveSpeed">–</b></div>
+    </div>
+  </section>`;
+}
+
+// prędkość na łyżwach: GPS (pod chmurką, dokładny) albo kadencja × długość kroku
+function skLiveSpeed(cad) {
+  const g = gps.last;
+  if (g && Date.now() - g.t < 5000 && g.spd != null && g.acc != null && g.acc <= 20) return [g.spd * 3.6, ''];
+  if (!cad) return [null, ''];
+  const k = S.sk && S.sk.strideCal ? { L: S.sk.strideCal, cad: S.sk.cadCal } : store.getSetting('skStride', null);
+  return [skSpeed(cad, k ? k.L : SK_STRIDE, k ? k.cad : 0), '~'];
+}
+
+function updateLiveSk(L) {
+  const stEl = $('#liveState');
+  if (L) {
+    stEl.textContent = STATE_TXT[L.s] || L.s;
+    stEl.className = 'pill ' + L.s;
+    const hd = Math.abs(L.hd || 0) % 360;
+    $('#skRing').innerHTML = ch.bigRing(String(L.run ? L.lap || 0 : 0), L.run ? hd / 360 : 0, '#8EC9F5', 'kółka');
+    $('#skSteps').textContent = L.run ? String(L.st || 0) : '–';
+    $('#skLapT').textContent = L.run ? `kółko ${(L.lap || 0) + 1}: ${fmtDur(L.lt || 0)}` : 'jazda zacznie się sama';
+    $('#liveRun').textContent = L.run ? fmtDur(L.rt) : '–';
+    $('#skCad').textContent = L.cad ? String(L.cad) : '–';
+  } else {
+    stEl.textContent = S.link === 'connected' ? 'czekam na dane…' : 'brak połączenia ze Snow';
+    stEl.className = 'pill off';
+    $('#liveRun').textContent = '–';
+    $('#skCad').textContent = '–';
+  }
+  const [v, pre] = skLiveSpeed(L ? L.cad : 0);
+  $('#liveSpeed').textContent = v == null || !v ? '–' : `${pre}${Math.round(v)} km/h`;
+  const raw = $('#liveRaw');
+  if (L && L.raw) { raw.hidden = false; raw.textContent = `● raw ${L.raw} min`; } else raw.hidden = true;
+}
+
 const STATE_TXT = { jazda: 'Jazda', postoj: 'Postój', wyciag: 'Wyciąg' };
 
 function updateLive() {
@@ -343,6 +432,8 @@ function updateLive() {
   if (chip) chip.outerHTML = snowChip();
   if (!$('#liveCard')) return;
   const L = S.live && Date.now() - S.liveAt < 5000 ? S.live : null;
+  if (L && (L.m === 'sk') !== (S.mode === 'skate')) return setMode(L.m === 'sk' ? 'skate' : 'snow');
+  if ($('#skSteps')) return updateLiveSk(L);
   const stEl = $('#liveState');
   if (L) {
     stEl.textContent = STATE_TXT[L.s] || L.s;
@@ -370,15 +461,24 @@ function dayView() {
   const today = S.day === dayKey(Date.now());
   const [y, m, d] = S.day.split('-').map(Number);
   const dateTs = new Date(y, m - 1, d).getTime();
+  const k = S.sk;
+  const skate = S.mode === 'skate';
+  const hasSk = k && k.count;
+  const hasSn = s && s.count;
   let html = `<header class="top">
-      <div><span class="sub">${esc(fmtDate(dateTs))}</span><h1>${today ? 'Dzień na stoku' : 'Dzień'}</h1></div>
+      <div><span class="sub">${esc(fmtDate(dateTs))}</span><h1>${today ? (skate ? 'Dzień na lodzie' : 'Dzień na stoku') : 'Dzień'}</h1></div>
       ${snowChip()}
     </header>`;
-  if (today) html += liveCard();
-  if (!s || !s.count) {
-    html += `<section class="card empty"><b>${today ? 'Jeszcze żadnego zjazdu' : 'Brak zjazdów'}</b>
+  if (today) html += skate ? liveCardSk() : liveCard();
+  if (!hasSn && !hasSk) {
+    html += skate
+      ? `<section class="card empty"><b>${today ? 'Jeszcze żadnej jazdy' : 'Brak jazd'}</b>
+      <p>${today ? 'Snow w kieszeni sam zacznie liczyć po kilku krokach na lodzie. Raport pojawi się tu, gdy zejdziesz z lodu.' : 'Tego dnia Snow niczego nie zapisał.'}</p></section>`
+      : `<section class="card empty"><b>${today ? 'Jeszcze żadnego zjazdu' : 'Brak zjazdów'}</b>
       <p>${today ? 'Snow sam wykryje zjazd, kiedy ruszysz. Raport pojawi się tu po jego końcu.' : 'Tego dnia Snow niczego nie zapisał.'}</p></section>`;
-  } else {
+  }
+  if (hasSk && skate) html += skateDay(k, today);
+  if (hasSn) {
     const km = s.dist / 1000;
     html += `<section class="card day">
         <div class="day-main">
@@ -433,6 +533,7 @@ function dayView() {
         </button>`).join('')}
       </section>`;
   }
+  if (hasSk && !skate) html += skateDay(k, today);
   const others = S.days.filter((dd) => dd !== S.day);
   if (others.length || !today) {
     html += `<section class="card list"><span class="h">Inne dni</span><div class="days">
@@ -441,6 +542,112 @@ function dayView() {
     </div></section>`;
   }
   return html;
+}
+
+// ---------- łyżwy: dzień ----------
+const kmTxt = (m, src) => (m >= 100 ? `${src === 'def' || src === 'learn' ? '~' : ''}${fmtNum(m / 1000, m >= 10000 ? 1 : 2)} km` : '– km');
+const kmhTxt = (v, src) => (v ? `${src === 'def' || src === 'learn' ? '~' : ''}${Math.round(v)} km/h` : '–');
+
+function skateDay(k, today) {
+  const b = k.best;
+  return `<section class="card day">
+        <div class="day-main">
+          <span class="h">${today ? 'Dziś na lodzie' : 'Na lodzie'}</span>
+          <div class="day-nums">
+            <span style="color:#8EC9F5">${k.st} ${plural(k.st, ['krok', 'kroki', 'kroków'])}</span>
+            <span style="color:#D4F56A">${kmTxt(k.dist, k.src)}</span>
+            <span style="color:#FF6F6F">${fmtDur(k.dur)}</span>
+          </div>
+          <span class="dim">${k.count} ${plural(k.count, ['jazda', 'jazdy', 'jazd'])} · średnio ${kmhTxt(k.vavg, k.src)} · prędkość ${SRC_TXT[k.src] || ''}</span>
+        </div>
+        ${ch.bigRing(String(k.laps), k.laps ? 1 : 0, '#8EC9F5', 'kółka')}
+      </section>
+      <div class="grid2">
+        <section class="card center" ${b ? `data-act="open-sk" data-key="${esc(k.ses[b.ses - 1].key)}"` : ''}>
+          <span class="h small left">Najszybsze kółko</span>
+          <span class="big">${b ? fmtDur(b.dur) : '–'}</span>
+          <span class="dim">${b ? `${kmhTxt(b.v, settings.skLap ? 'lap' : k.src)} · jazda ${b.ses}` : `${k.laps} ${plural(k.laps, ['kółko', 'kółka', 'kółek'])}`}</span>
+        </section>
+        <section class="card center">
+          <span class="h small left">Prędkość max</span>
+          <span class="big">${kmhTxt(k.vmax, k.src)}</span>
+          <span class="dim">${k.cadmax ? `${k.cadmax} kroków/min` : '–'}${k.falls ? ` · ${k.falls} ${plural(k.falls, ['upadek', 'upadki', 'upadków'])}` : ''}</span>
+        </section>
+      </div>
+      <div class="grid3">
+        <div class="card stat"><small>sprinty</small><b>${k.spr || 0}</b></div>
+        <div class="card stat"><small>zwroty L / P</small><b>${k.tl} / ${k.tr}</b></div>
+        <div class="card stat"><small>w ruchu</small><b>${fmtDur(k.mv)}</b></div>
+      </div>
+      <section class="card list">
+        <span class="h">Jazdy na łyżwach</span>
+        ${k.ses.slice().reverse().map((x) => `<button class="run-row" data-act="open-sk" data-key="${esc(x.key)}">
+          <span class="no">${x.no}</span>
+          <span class="rr"><b>${fmtClock(x.tsr)} · ${fmtDur(x.dur)}</b><small>${x.st} ${plural(x.st, ['krok', 'kroki', 'kroków'])} · ${x.laps.length} ${plural(x.laps.length, ['kółko', 'kółka', 'kółek'])}${x.vavg ? ` · ${kmhTxt(x.vavg, x.src)}` : ''}</small></span>
+          <span class="tags"><i style="color:#8EC9F5">${x.cad || 0}/min</i></span>
+        </button>`).join('')}
+      </section>`;
+}
+
+// ---------- widok: Jazda na łyżwach ----------
+function skateView() {
+  const k = S.sk;
+  if (!k || !k.count) {
+    return `<header class="top"><div><span class="sub">${esc(S.day)}</span><h1>Jazda</h1></div></header>
+      <section class="card empty"><b>Jeszcze nie ma jazd na łyżwach</b><p>Raport pojawi się, gdy zejdziesz z lodu (po ok. 45 s bez kroków).</p></section>`;
+  }
+  const s = k.ses.find((x) => x.key === S.skKey) || k.ses[k.ses.length - 1];
+  S.skKey = s.key;
+  const prev = k.ses[s.no - 2];
+  const next = k.ses[s.no];
+  const best = s.best ? s.best.dur : 0;
+  const lapV = settings.skLap ? 'lap' : s.src;
+  return `<header class="top">
+      <div class="top-l">
+        <button class="sq" data-act="go" data-view="day" aria-label="Wróć do dnia"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M15 18l-6-6 6-6"/></svg></button>
+        <div><span class="sub">${fmtClock(s.tsr)} · łyżwy</span><h1>Jazda ${s.no}</h1></div>
+      </div>
+      <div class="navpair">
+        <button class="sq" data-act="sk-step" data-key="${prev ? esc(prev.key) : ''}" ${prev ? '' : 'disabled'} aria-label="Poprzednia jazda"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M15 18l-6-6 6-6"/></svg></button>
+        <button class="sq" data-act="sk-step" data-key="${next ? esc(next.key) : ''}" ${next ? '' : 'disabled'} aria-label="Następna jazda"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M9 6l6 6-6 6"/></svg></button>
+      </div>
+    </header>
+    <section class="card hero">
+      ${ch.bigRing(String(s.laps.length), s.laps.length ? 1 : 0, '#8EC9F5', 'kółka')}
+      <div class="col">
+        <span class="huge">${s.st}</span>
+        <span class="dim2">${plural(s.st, ['krok', 'kroki', 'kroków'])} · ${s.laps.length} ${plural(s.laps.length, ['kółko', 'kółka', 'kółek'])}</span>
+        <span class="dim">średnio ${s.cad || 0} kroków/min w ruchu</span>
+      </div>
+    </section>
+    <section class="card">
+      <span class="h">Kroki na minutę</span>
+      ${ch.cadChart(s)}
+    </section>
+    <div class="grid3">
+      <div class="card stat"><small>czas</small><b>${fmtDur(s.dur)}</b></div>
+      <div class="card stat"><small>w ruchu</small><b>${fmtDur(s.mv)}</b></div>
+      <div class="card stat"><small>dystans</small><b>${kmTxt(s.dist, s.src)}</b></div>
+      <div class="card stat"><small>v śr.</small><b>${kmhTxt(s.vavg, s.src)}</b></div>
+      <div class="card stat"><small>v max</small><b>${kmhTxt(s.vmax, s.src)}</b></div>
+      <div class="card stat"><small>max/min</small><b>${s.cadmax || '–'}</b></div>
+      <div class="card stat"><small>sprinty</small><b>${s.spr || 0}${s.sprs ? ` · ${Math.round(s.sprs)} s` : ''}</b></div>
+      <div class="card stat"><small>zwroty L / P</small><b>${s.tl || 0} / ${s.tr || 0}</b></div>
+      <div class="card stat"><small>upadki</small><b>${s.falls || 0}</b></div>
+    </div>
+    <p class="dim">Prędkość ${SRC_TXT[s.src] || ''}: krok ok. ${fmtNum(s.stride, 1)} m.${s.src === 'def' ? ' Podaj długość kółka w Ustawieniach, a apka policzy ją dokładniej.' : ''}</p>
+    ${s.laps.length ? `<section class="card list">
+      <span class="h">Kółka</span>
+      ${s.laps.map((x) => `<div class="lap-row${x.dur === best ? ' best' : ''}">
+        <span class="no">${x.no}</span>
+        <span class="rr"><b>${fmtDur(x.dur)}${x.d < 0 ? ' ↻' : ''}</b><small>${x.st} ${plural(x.st, ['krok', 'kroki', 'kroków'])} · ${kmhTxt(x.v, lapV)}</small></span>
+        <span class="lapbar"><i style="width:${Math.round((100 * best) / x.dur)}%"></i></span>
+      </div>`).join('')}
+    </section>` : ''}
+    <section class="card tip"><span class="h">Wskazówka</span><p>${esc(skateTip(s))}</p></section>
+    <div class="btns end">${S.delSk === s.key
+      ? `<span class="dim">Usunąć jazdę ${s.no}?</span><button class="btn red" data-act="sk-del-yes">Usuń</button><button class="btn ghost" data-act="sk-del-no">Nie</button>`
+      : '<button class="btn small ghost" data-act="sk-del">Usuń tę jazdę…</button>'}</div>`;
 }
 
 // ---------- widok: Zjazd ----------
@@ -537,6 +744,33 @@ async function ghSave() {
   }
 }
 
+// ---------- ustawienia: sport i łyżwy ----------
+function sportCard(on) {
+  const h = S.hello, old = h && !('mode' in h), dis = on && !old ? '' : 'disabled';
+  return `<section class="card set"><span class="h">Sport</span>
+      <div class="seg2 mini2s"><button class="${S.mode === 'snow' ? 'on' : ''}" data-act="mode" data-v="snow" ${dis}>Deska</button><button class="${S.mode === 'skate' ? 'on' : ''}" data-act="mode" data-v="skate" ${dis}>Łyżwy</button></div>
+      <p class="dim">${S.mode === 'skate' ? 'Snow w kieszeni spodni, ułożony byle jak. Liczy kroki, kółka, sprinty, ostre zwroty i upadki.' : 'Snow na desce: skręty, krawędzie, skoki i wywrotki.'}</p>
+      ${old ? '<p class="dim">Łyżwy potrzebują firmware 0.8: wgraj go w karcie Firmware Snowa.</p>' : !on ? '<p class="dim">Połącz Snow, żeby zmienić sport.</p>' : ''}
+    </section>`;
+}
+
+function skateCard(on) {
+  const P = [[0, 'Nie wiem'], [140, '60×30 m'], [85, '40×20 m']], lap = settings.skLap || 0;
+  const c = store.getSetting('skStride', null);
+  const dis = on ? '' : 'disabled';
+  return `<section class="card set"><span class="h">Łyżwy</span>
+      <span class="h2">Długość kółka</span>
+      <div class="seg2 tri">${P.map(([v, l]) => `<button class="${lap === v ? 'on' : ''}" data-act="sk-lap" data-v="${v}">${l}</button>`).join('')}</div>
+      <div class="findrow"><input type="number" id="skLapM" inputmode="numeric" min="0" max="1000" step="1" value="${lap || ''}" placeholder="np. 140"><span class="dim">m na kółko</span><button class="btn" data-act="sk-lap-set">Zapisz</button></div>
+      <p class="dim">Snow sam liczy kółka, ale nie wie, jak długie. Znając długość, apka liczy prędkość z czasu kółka (hokejowe 60×30 m to ok. 140 m przy jeździe 4 m od band). Pod chmurką pomaga też GPS.</p>
+      <div class="kv"><span>Długość kroku</span><b>${c ? `${fmtNum(c.L, 1)} m (z poprzednich jazd)` : `ok. ${fmtNum(SK_STRIDE, 1)} m (szacunek)`}</b></div>
+      <span class="h2">Żyroskop</span>
+      <p class="dim">Kółka liczą się z obrotu, więc dryf żyroskopu je psuje. Przed wejściem na lód połóż Snow na 3 s na ławce i dotknij. Snow odświeża go też sam, gdy chwilę leży bez ruchu.</p>
+      <div class="btns"><button class="btn" data-act="cal-gyro" ${dis}>${S.cal.busy === 'gyro' ? 'Nie ruszaj…' : 'Kalibruj żyroskop'}</button>${S.cal.gyro ? '<span class="dim">✓ skalibrowany</span>' : ''}</div>
+      <label class="sw"><span><b>Czas każdego kółka</b><small>Trener czyta go w słuchawkach.</small></span><input type="checkbox" data-act="coach-laps" ${settings.coachLaps ? 'checked' : ''}></label>
+    </section>`;
+}
+
 // ---------- widok: Ustawienia ----------
 let update = null;
 let updating = false;
@@ -570,11 +804,12 @@ function settingsView() {
         : S.sleep ? `<p class="dim">Śpi i co ${S.sleepEvery < 60 ? S.sleepEvery + ' s' : Math.round(S.sleepEvery / 60) + ' min'} na chwilę nasłuchuje apki. Przycisk RESET na urządzeniu budzi go od razu.</p><div class="btns"><button class="btn lime" data-act="snow-wake">Obudź</button></div>`
         : on ? '<p class="dim">Uśpiony Snow prawie nie zużywa baterii. Sam też zaśnie po 30 min leżenia bez apki.</p><div class="btns"><button class="btn" data-act="snow-sleep">Uśpij</button></div>' : ''}
     </section>
+    ${sportCard(on)}
     ${fwCard()}
-    ${calCard(on)}
+    ${S.mode === 'skate' ? skateCard(on) : calCard(on)}
     <section class="card set">
-      <span class="h">Zjazd ręcznie</span>
-      <p class="dim">Normalnie Snow sam wykrywa początek i koniec zjazdu. Tutaj możesz go wymusić.</p>
+      <span class="h">${S.mode === 'skate' ? 'Jazda ręcznie' : 'Zjazd ręcznie'}</span>
+      <p class="dim">${S.mode === 'skate' ? 'Normalnie Snow sam zaczyna jazdę po kilku krokach i kończy ją po ok. 45 s bez kroków. Tutaj możesz to wymusić.' : 'Normalnie Snow sam wykrywa początek i koniec zjazdu. Tutaj możesz go wymusić.'}</p>
       <div class="btns"><button class="btn" data-act="cmd" data-cmd="start" ${on ? '' : 'disabled'}>Start</button><button class="btn" data-act="cmd" data-cmd="stop" ${on ? '' : 'disabled'}>Stop</button></div>
     </section>
     <section class="card set">
@@ -608,8 +843,11 @@ function settingsView() {
 // ---------- renderowanie i akcje ----------
 function render() {
   const v = $('#view');
-  v.innerHTML = S.view === 'run' ? runView() : S.view === 'settings' ? settingsView() : S.view === 'map' ? mapa.view(snowChip()) : dayView();
-  document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.view === S.view));
+  if (S.view === 'run' && S.mode === 'skate' && S.sk && S.sk.count) S.view = 'skate';
+  v.innerHTML = S.view === 'run' ? runView() : S.view === 'skate' ? skateView() : S.view === 'settings' ? settingsView() : S.view === 'map' ? mapa.view(snowChip()) : dayView();
+  document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.view === S.view || (b.dataset.view === 'run' && S.view === 'skate')));
+  const tl = document.querySelector('.tabs button[data-view="run"] span');
+  if (tl) tl.textContent = S.mode === 'skate' ? 'Jazda' : 'Zjazd';
   if (S.view === 'day') updateLive();
   if (S.view === 'map') mapa.afterRender();
   if (S.view === 'settings') {
@@ -648,6 +886,39 @@ async function onAct(el) {
     const r = S.sum && S.sum.runs[Number(el.dataset.no) - 1];
     if (r) S.runKey = r.key;
     return go('run');
+  }
+  if (a === 'open-sk') { S.skKey = el.dataset.key; return go('skate'); }
+  if (a === 'sk-step') { if (el.dataset.key) S.skKey = el.dataset.key; return render(); }
+  if (a === 'sk-del') { S.delSk = S.skKey; return render(); }
+  if (a === 'sk-del-no') { S.delSk = null; return render(); }
+  if (a === 'sk-del-yes') {
+    const k0 = S.sk, x = k0 && k0.ses.find((y) => y.key === S.delSk); S.delSk = null;
+    if (!x) return render();
+    await store.deleteReports([x.key]);
+    const i = k0.ses.indexOf(x), nb = k0.ses[i + 1] || k0.ses[i - 1];
+    await loadDay();
+    log(`Usunięto jazdę ${x.no}`); toast(`Usunięto jazdę ${x.no}`);
+    if (nb) { S.skKey = nb.key; return render(); }
+    return go('day');
+  }
+  if (a === 'mode') {
+    if (!(await link.send('mode ' + el.dataset.v))) return toast('Snow nie jest połączony');
+    return;
+  }
+  if (a === 'sk-lap' || a === 'sk-lap-set') {
+    const v = a === 'sk-lap' ? Number(el.dataset.v) : Number(($('#skLapM') || {}).value || 0);
+    if (!Number.isFinite(v) || v < 0 || v > 1000 || (v > 0 && v < 30)) return toast('Podaj od 30 do 1000 m (albo 0, jeśli nie wiesz)');
+    settings.skLap = Math.round(v);
+    store.setSetting('skLap', settings.skLap);
+    await loadDay();
+    toast(settings.skLap ? `Kółko: ${settings.skLap} m` : 'Długość kółka: nie wiem (prędkość z kroków)');
+    return render();
+  }
+  if (a === 'cal-gyro') {
+    if (!(await link.send('cal gyro'))) return toast('Snow nie jest połączony');
+    S.cal.busy = 'gyro'; render();
+    setTimeout(() => { if (S.cal.busy === 'gyro') { S.cal.busy = null; render(); } }, 10000);
+    return;
   }
   if (a === 'run-del') { S.delRun = S.runKey; return render(); }
   if (a === 'run-del-no') { S.delRun = null; return render(); }
@@ -732,6 +1003,10 @@ async function onToggle(el) {
     settings.coach = el.checked;
     store.setSetting('coach', settings.coach);
   }
+  if (a === 'coach-laps') {
+    settings.coachLaps = el.checked;
+    store.setSetting('coachLaps', settings.coachLaps);
+  }
 }
 
 async function doPair() {
@@ -812,7 +1087,12 @@ async function boot() {
     const el = ev.target;
     if (el.matches('input[type=checkbox][data-act]')) onToggle(el).catch((e) => toast(e.message || String(e)));
   });
-  document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => go(b.dataset.view)));
+  document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
+    const v = b.dataset.view;
+    // druga zakładka: zjazd na desce albo jazda na łyżwach (zależnie od sportu i tego, co jest w dniu)
+    if (v === 'run' && (S.mode === 'skate' ? (S.sk && S.sk.count) || !(S.sum && S.sum.count) : !(S.sum && S.sum.count) && S.sk && S.sk.count)) return go('skate');
+    return go(v);
+  }));
   markStarted();
   try {
     await loadDay();

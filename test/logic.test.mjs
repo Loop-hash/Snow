@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import {
   LineSplitter, parseLine, resolveTs, daySummary, gpsStats, plural, fmtDur, fmtNum, runTip, coachRunText, dayKey,
+  skateSummary, skSpeed, rinkLap, skateTip, coachSkateText, coachLapText,
 } from '../www/js/logic.js';
 
 // składanie linii z paczek, także z przeciętym polskim znakiem
@@ -67,6 +68,41 @@ import {
   assert.equal(dayKey(t0), '2026-12-05');
   assert.match(runTip(s.runs[1]), /pięcie/);
   assert.match(coachRunText({ ...s.runs[0], vmax: 41.6 }, 1), /Zjazd 1\. 1 minuta, 10 skrętów, 80 procent ciętych\. Palce 40 stopni, pięta 30\. Prędkość maksymalna 42/);
+}
+
+// łyżwy: raport z symulatora (6 kółek po ~42 s, sprint, przerwa w 4. kółku)
+{
+  const r = { t: 'skate', tsr: 1000, dur: 321, st: 352, mv: 277, cadmax: 170, cad: 76, spr: 1, tl: 1, tr: 1, falls: 1,
+    laps: [[0, 409, 48, 1], [409, 419, 50, 1], [828, 425, 52, 1], [1253, 719, 50, 1], [1972, 418, 50, 1], [2390, 418, 50, 1]] };
+  assert.equal(rinkLap(60, 30), 140);
+  // znana długość kółka: krok z kółek, prędkość kółka = 140 m / czas
+  const a = skateSummary([r, { t: 'run', tsr: 5 }], [], { lapM: 140 });
+  assert.equal(a.count, 1);
+  assert.equal(a.laps, 6);
+  assert.equal(a.src, 'lap');
+  assert.ok(Math.abs(a.strideCal - 2.8) < 0.01);              // 6 × 140 m / 300 kroków
+  assert.ok(Math.abs(a.ses[0].laps[1].v - 12.0) < 0.1);       // 140 m w 41,9 s
+  assert.equal(a.best.no, 1);
+  assert.ok(a.vmax > 20 && a.vmax < 25);                       // sprint: krótsze kroki, nie 170/min × 2,8 m
+  assert.ok(Math.abs(a.dist - 352 * 2.8) < 1);
+  // bez długości kółka i bez GPS: domyślny krok 2,5 m albo wyuczony
+  const b = skateSummary([r], [], {});
+  assert.equal(b.src, 'def');
+  assert.equal(b.dist, 880);
+  assert.equal(skateSummary([r], [], { strideM: 3 }).dist, 1056);
+  // GPS pod chmurką (dobry): dystans z GPS, krok z niego
+  const pts = [];
+  for (let i = 0; i <= 320; i++) pts.push({ t: 1000 + i * 1000, lat: 50 + (i * 3.1) / 111320, lon: 19, acc: 6, spd: 3.1 });
+  const c = skateSummary([r], pts, {});
+  assert.equal(c.src, 'gps');
+  assert.ok(Math.abs(c.dist - 3.1 * 320) < 15);
+  assert.equal(skSpeed(0, 2.5, 70), 0);
+  assert.ok(Math.abs(skSpeed(72, 2.8, 72) - 12.1) < 0.1);
+  assert.match(skateTip(a.ses[0]), /Wszystkie 6 kółek w jedną stronę/);
+  assert.match(skateTip({ tl: 9, tr: 2, laps: [] }), /zwroty w prawo/);
+  assert.equal(coachSkateText(a.ses[0], 1), 'Jazda 1. 5 minut, 352 kroki, 6 kółek. Najszybsze kółko 41 sekund. 1 upadek.');
+  assert.equal(coachLapText({ n: 3, dur: 42 }, 140), 'Kółko 3, 42 sekundy. 12 kilometrów na godzinę.');
+  assert.equal(coachLapText({ n: 4, dur: 23 }, 140), 'Kółko 4, 23 sekundy. 22 kilometry na godzinę.');
 }
 
 console.log('logic: OK');

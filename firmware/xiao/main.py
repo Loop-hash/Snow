@@ -7,10 +7,12 @@
 #   status          - stan urządzenia
 #   start / stop    - ręczny początek / koniec zjazdu (normalnie wykrywa się sam)
 #   cal             - kalibracja 1/2: deska płasko, nie ruszać 5 s
+#   cal gyro        - tylko dryf żyroskopu (np. przed łyżwami): Snow leży nieruchomo 3 s
 #   cal nose        - kalibracja 2/2: podnieś przód deski (przednia noga) o 20-40° i trzymaj 5 s
 #                     (dzięki temu Snow może być przyklejony w dowolnej pozycji, nawet do góry nogami)
 #   stance regular / stance goofy - która noga z przodu (decyduje, która krawędź to palce)
 #   arm 25          - Snow 25 cm od środka deski w stronę nosa (-25 = w stronę tyłu), poprawka na obroty
+#   mode skate / mode snow - łyżwy (Snow w kieszeni: kroki, kółka; skate.py) albo deska
 #   raw 30          - nagrywaj surowe dane z czujnika przez 30 min (do testów), "raw off" = stop
 #   time 1764600000000 - aktualny czas z telefonu (ms od 1970), apka wysyła sama
 #   sync 0          - wyślij zapisane raporty o numerze większym niż 0
@@ -36,8 +38,9 @@ import config as C
 from lsm6ds3 import LSM6DS3, ODR, ACC_SCALE, GYRO_SCALE
 from tracker import Tracker
 from detect import Detector
+from skate import Skate
 
-VERSION = "0.7"
+VERSION = "0.8"
 AUTO_MIN = getattr(C, "AUTO_SLEEP_MIN", 30)   # config.py nie przychodzi z apki, więc nowe ustawienia mają domyślne
 DATA = "data"
 EVENTS = DATA + "/events.jsonl"
@@ -81,6 +84,7 @@ class Snow:
         self.stance = "regular"
         self.nose = None                 # kierunek nosa deski w osiach czujnika (z kalibracji 2/2)
         self.arm_cm = 0                  # odległość od środka deski wzdłuż nosa [cm]
+        self.mode = "snow"               # snow = deska, skate = łyżwy
         self.adc = None
         if C.BAT_PIN is not None:
             from machine import ADC
@@ -135,11 +139,13 @@ class Snow:
         self.wn = 0
         self.tr = Tracker(C.FF_G, C.FF_MIN_S)
         self.det = Detector()
+        self.sk = Skate(self.tr)
         self.swapped = False
         self.up = [0.0, 0.0, 1.0]        # "góra deski" w osiach czujnika (kalibracja)
         self.load_cal()
         self.update_sign()
         self.make_frame()
+        self.tr.sk = self.mode == "skate"
         self.ef = 0.0
         self.toff = None                 # różnica: czas telefonu - zegar Snow
         self.hello_at = None             # kiedy (ponownie) wysłać hello
@@ -178,6 +184,7 @@ class Snow:
             self.nose = [float(x) for x in d["nose"]] if d.get("nose") else None
             self.stance = d.get("stance", "regular")
             self.arm_cm = float(d.get("arm", 0))
+            self.mode = "skate" if d.get("mode") == "skate" else "snow"
         except Exception:
             pass
 
@@ -191,7 +198,7 @@ class Snow:
         try:
             with open(CAL_FILE, "w") as f:
                 json.dump({"up": self.up, "bias": self.tr.bias, "nose": self.nose, "stance": self.stance,
-                           "arm": self.arm_cm}, f)
+                           "arm": self.arm_cm, "mode": self.mode}, f)
         except Exception as e:
             print("Nie zapisałem kalibracji:", e)
 
@@ -207,6 +214,8 @@ class Snow:
         y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]]
         self.tr.xb, self.tr.yb, self.tr.zb = x, y, z
         a = getattr(self, "arm_cm", 0) / 100
+        if getattr(self, "mode", "snow") == "skate":
+            a = 0                        # w kieszeni nie ma "środka deski"
         self.tr.arm = [a * x[0], a * x[1], a * x[2]] if abs(a) > 0.02 else None
 
     def collect(self, ms):
@@ -246,7 +255,7 @@ class Snow:
         spread = max(hi[gi + j] - lo[gi + j] for j in range(3)) * GYRO_SCALE
         acc = [m[ai + j] * ACC_SCALE for j in range(3)]
         an = vnorm(acc)
-        still = spread < 6.0 and 0.9 < an < 1.1
+        still = spread < 3.0 and 0.92 < an < 1.08
         return [m[gi + j] for j in range(3)], acc, still
 
     def boot_cal(self):
@@ -354,12 +363,15 @@ class Snow:
             self.ble.send(line + "\n")
 
     def live(self, now):
-        det = self.det
-        r = det.run
-        d = {"t": "live", "ms": now, "s": det.act, "e": int(self.ef), "g": round(self.tr.g_now(), 1),
-             "run": r["n"] if r else 0,
-             "rt": time.ticks_diff(now, r["ms"]) // 1000 if r else 0,
-             "tn": len(r["turns"]) if r else 0}
+        if self.mode == "skate":
+            d = self.sk.live(now)
+        else:
+            det = self.det
+            r = det.run
+            d = {"t": "live", "ms": now, "s": det.act, "e": int(self.ef), "g": round(self.tr.g_now(), 1),
+                 "run": r["n"] if r else 0,
+                 "rt": time.ticks_diff(now, r["ms"]) // 1000 if r else 0,
+                 "tn": len(r["turns"]) if r else 0}
         if self.raw_f:
             d["raw"] = max(0, time.ticks_diff(self.raw_end, now) // 60000 + 1)
         if self.bat is not None:
@@ -369,7 +381,8 @@ class Snow:
     def hello(self):
         self.publish({"t": "hello", "v": VERSION, "boot": self.boot, "ms": time.ticks_ms(),
                       "seq": self.seq, "imu": self.imu.chip, "fw": self.fw, "start": Z.START,
-                      "stance": self.stance, "nose": self.nose is not None, "arm": self.arm_cm})
+                      "stance": self.stance, "nose": self.nose is not None, "arm": self.arm_cm,
+                      "mode": self.mode})
 
     # ---------- surowe dane ----------
     def raw_start(self, minutes):
@@ -390,7 +403,7 @@ class Snow:
                     pass
         self.raw_name = "raw_%03d" % (mx + 1)
         f = open("%s/%s.bin" % (DATA, self.raw_name), "wb")
-        flags = (1 if self.swapped else 0) | (2 if self.sign < 0 else 0)
+        flags = (1 if self.swapped else 0) | (2 if self.sign < 0 else 0) | (4 if self.mode == "skate" else 0)
         n = [float(v) for v in (self.nose or C.NOSE_AXIS)]
         b = [x * GYRO_SCALE for x in self.tr.bias]
         f.write(struct.pack(HDR_FMT, b"SNOW", 1, flags, ODR, ACC_SCALE, GYRO_SCALE,
@@ -436,15 +449,32 @@ class Snow:
         p = c.split()
         cmd = p[0].lower()
         arg = p[1].lower() if len(p) > 1 else ""
+        sk = self.mode == "skate"
         if cmd == "start":
-            if not self.det.start_run(now, now, manual=True):
-                self.say("Zjazd już trwa")
+            if not (self.sk.start(now, manual=True) if sk else self.det.start_run(now, now, manual=True)):
+                self.say("Jazda już trwa" if sk else "Zjazd już trwa")
         elif cmd == "stop":
-            if not self.det.end_run(now):
-                self.say("Nie ma trwającego zjazdu")
+            if not (self.sk.end(now) if sk else self.det.end_run(now)):
+                self.say("Nie ma trwającej jazdy" if sk else "Nie ma trwającego zjazdu")
+        elif cmd == "mode":
+            m = {"skate": "skate", "lyzwy": "skate", "snow": "snow", "deska": "snow"}.get(arg)
+            if m and m != self.mode:
+                self.end_all(now)
+                self.mode = m
+                self.tr.sk = m == "skate"
+                self.tr.nv = None            # kurs od nowa
+                self.sk.e = None
+                self.make_frame()
+                self.save_cal()
+                self.say("Tryb: łyżwy (Snow w kieszeni)" if m == "skate" else "Tryb: deska")
+            elif not m:
+                self.say("mode skate  albo  mode snow")
+            self.publish({"t": "mode", "mode": self.mode})
         elif cmd in ("status", "s"):
-            d = {"t": "status", "v": VERSION, "boot": self.boot, "seq": self.seq, "s": self.det.act,
-                 "run": self.det.run["n"] if self.det.run else 0, "runs": self.det.runs,
+            a = self.sk if sk else self.det
+            r = self.sk.ses if sk else self.det.run
+            d = {"t": "status", "v": VERSION, "boot": self.boot, "seq": self.seq, "s": a.act, "mode": self.mode,
+                 "run": r["n"] if r else 0, "runs": self.sk.n if sk else self.det.runs,
                  "free_min": self.free_min, "raw": self.raw_name if self.raw_f else "",
                  "imu": self.imu.chip, "overruns": self.imu.overruns, "synced": self.toff is not None,
                  "stance": self.stance, "nose": self.nose is not None, "arm": self.arm_cm}
@@ -454,6 +484,15 @@ class Snow:
         elif cmd == "cal":
             if arg == "nose":
                 self.calibrate_nose()
+            elif arg == "gyro":
+                self.say("Kalibracja żyroskopu - nie ruszaj przez 3 s...")
+                r = self.collect(3000)
+                ok = bool(r and r[2])
+                if ok:
+                    self.tr.bias = r[0]
+                    self.save_cal()
+                self.publish({"t": "cal", "step": "gyro", "ok": ok})
+                self.say("Żyroskop skalibrowany" if ok else "Ruszał się - połóż Snow na czymś stabilnym i spróbuj jeszcze raz")
             else:
                 ok = self.calibrate_flat()
                 self.publish({"t": "cal", "step": "flat", "ok": ok, "nose": self.nose is not None})
@@ -528,7 +567,7 @@ class Snow:
         elif cmd == "wake":
             self.hello()                  # już nie śpi
         elif cmd == "help":
-            self.say("status start stop cal raw<min> raw_off time sync<nr> files del sleep fw")
+            self.say("status start stop mode cal raw<min> raw_off time sync<nr> files del sleep fw")
         else:
             self.say("Nie znam komendy: %s (help)" % c)
 
@@ -597,16 +636,21 @@ class Snow:
             self.say("Nowy firmware %s działa" % VERSION)
 
     # ---------- sen ----------
+    def end_all(self, now):
+        """Kończy trwający zjazd / jazdę na łyżwach i wysyła raport."""
+        for a, f in ((self.det, self.det.end_run), (self.sk, self.sk.end)):
+            try:
+                f(now)
+            except Exception as e:
+                print("Koniec jazdy:", e)
+            for d, store in a.out:
+                self.publish(d, store)
+            del a.out[:]
+
     def go_sleep(self, why):
         """Kończy zjazd i nagrywanie, wysyła co zostało, wyłącza IMU i zasypia (sleep.py)."""
         now = time.ticks_ms()
-        try:
-            self.det.end_run(now)
-        except Exception:
-            pass
-        for d, store in self.det.out:
-            self.publish(d, store)
-        del self.det.out[:]
+        self.end_all(now)
         self.raw_stop(" - usypiam")
         self.trial_done()
         self.publish({"t": "sleeping", "why": why})
@@ -644,7 +688,7 @@ class Snow:
 
     # ---------- pętla główna ----------
     def loop(self):
-        imu, tr, det, ble = self.imu, self.tr, self.det, self.ble
+        imu, tr, det, ble, sk = self.imu, self.tr, self.det, self.ble, self.sk
         while True:
             if self.wdt:
                 self.wdt.feed()
@@ -659,17 +703,23 @@ class Snow:
                     break
                 k = imu.read_fifo(self.buf, MAXN)
             now = time.ticks_ms()
-            self.ef += (tr.edge() * self.sign - self.ef) * 0.3
             gpk, wpk = tr.take_peaks()
-            det.update(now, self.ef, tr.g_now(), tr.vib(), tr.mot * R2D, gpk, wpk,
-                       tr.tilt(), tr.ff > 0)
-            while tr.jumps:
-                fl = tr.jumps.pop(0)
-                t0 = time.ticks_add(now, -int((tr.n - fl["i0"]) * 1000 / ODR))
-                det.jump(now, t0, fl, self.sign)
-            for d, store in det.out:
-                self.publish(d, store)
-            del det.out[:]
+            if self.mode == "skate":
+                sk.update(now, gpk, wpk)
+                for d, store in sk.out:
+                    self.publish(d, store)
+                del sk.out[:]
+            else:
+                self.ef += (tr.edge() * self.sign - self.ef) * 0.3
+                det.update(now, self.ef, tr.g_now(), tr.vib(), tr.mot * R2D, gpk, wpk,
+                           tr.tilt(), tr.ff > 0)
+                while tr.jumps:
+                    fl = tr.jumps.pop(0)
+                    t0 = time.ticks_add(now, -int((tr.n - fl["i0"]) * 1000 / ODR))
+                    det.jump(now, t0, fl, self.sign)
+                for d, store in det.out:
+                    self.publish(d, store)
+                del det.out[:]
             if ble:
                 if ble.just_connected:
                     # telefon włącza nasłuch chwilę po połączeniu - hello wysłane od razu
@@ -698,7 +748,8 @@ class Snow:
                 elif time.ticks_diff(now, self.raw_flush) > 5000:
                     self.raw_flush = now
                     self.raw_f.flush()
-            if (ble and ble.connected()) or det.run is not None or det.act != "postoj" or self.raw_f:
+            if ((ble and ble.connected()) or det.run is not None or det.act != "postoj" or self.raw_f
+                    or sk.ses is not None or sk.act != "postoj"):
                 self.t_busy = now
             elif AUTO_MIN and time.ticks_diff(now, self.t_busy) > AUTO_MIN * 60000:
                 self.go_sleep("auto")      # długo leży, a apki nie ma w pobliżu

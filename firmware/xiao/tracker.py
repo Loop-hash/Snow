@@ -35,6 +35,18 @@ class Tracker:
         self.land = None                 # lot po lądowaniu (czekamy na uderzenie)
         self.jumps = []                  # gotowe loty do odebrania
         self.arm = None                  # gdzie Snow jest względem środka deski [m, osie czujnika]
+        # --- tryb łyżew (skate.py): co druga próbka ---
+        self.sk = False
+        self.nv = None                   # poziomy kierunek "północy" (stały w świecie) w osiach czujnika
+        self.yr = 0.0                    # obrót wokół pionu, wygładzony [rad/s]
+        self.cv = [0.0] * 6              # kowariancja obrotu w poziomie: xx yy zz xy xz yz
+        self.sp = [0.6, 0.5, 0.62]       # oś wahnięć nogi (ustawia skate.py)
+        self.sth = 0.35                  # próg cyklu [rad/s] (ustawia skate.py)
+        self.ss = 0.0                    # obrót wokół osi wahnięć, wygładzony [rad/s]
+        self.sph = 0                     # faza wahnięcia: +1 / -1
+        self.steps = []                  # numery próbek, w których zaczął się cykl nogi
+        self.kk = 0
+        self.q = [0.0, 0.0, 0.0, 0, 0, 0, 0]   # suma żyro w zupełnym bezruchu + pierwsza próbka (dryf, łyżwy)
 
     def attitude(self, ux, uy, uz):
         """(pochylenie nosa, przechył w poprzek) deski w stopniach."""
@@ -58,7 +70,7 @@ class Tracker:
         AS = ACC_SCALE
         dt = DT
         ka = dt / 0.05         # wygładzanie akcelerometru (50 ms)
-        kc = dt / 1.5          # jak szybko akcelerometr poprawia pion (1,5 s)
+        kc = dt / (15.0 if self.sk else 1.5)   # jak szybko akcelerometr poprawia pion (1,5 s; łyżwy 15 s)
         km = dt / 1.0          # średni obrót (1 s)
         kb = dt / 20.0         # dopasowanie dryfu żyroskopu na postoju (20 s)
         kl = dt / 0.3          # wolne |a| do drgań
@@ -67,6 +79,24 @@ class Tracker:
         ffg = self.ff_g
         arm = self.arm
         G = 9.81
+        sk = self.sk
+        if sk:
+            if self.nv is None:
+                a = [1.0, 0.0, 0.0] if abs(ux) < 0.7 else [0.0, 1.0, 0.0]
+                d = a[0] * ux + a[1] * uy + a[2] * uz
+                self.nv = [a[0] - d * ux, a[1] - d * uy, a[2] - d * uz]
+            nx_, ny_, nz_ = self.nv
+            yr, ss, sph, kk, sth = self.yr, self.ss, self.sph, self.kk, self.sth
+            qx, qy, qz, qn, fx, fy, fz = self.q
+            qN = 4 * ODR
+            qd = 1.5 / GYRO_SCALE            # wahania odczytu w bezruchu < 1,5 °/s (nie patrzymy na sam dryf)
+            c0, c1, c2, c3, c4, c5 = self.cv
+            px, py, pz = self.sp
+            steps = self.steps
+            dt2 = 2 * dt
+            ky = dt2 / 0.15
+            kq = dt2 / 4.0
+            ks = dt2 / 0.08
         for i in range(k):
             v = unpack("<6h", buf, i * 12)
             rx = v[gi]
@@ -122,6 +152,58 @@ class Tracker:
             uy /= n
             uz /= n
             self.n += 1
+            if sk:
+                # Snow leży albo udo spoczywa (ławka): 4 s zupełnego bezruchu = świeży dryf żyroskopu.
+                # Na łyżwach to ważne, bo każdy 1°/s dryfu to 60° kursu na minutę (kółka).
+                if qn == 0:
+                    fx, fy, fz = rx, ry, rz
+                if (0.94 < an < 1.06 and -qd < rx - fx < qd and -qd < ry - fy < qd
+                        and -qd < rz - fz < qd):
+                    qx += rx
+                    qy += ry
+                    qz += rz
+                    qn += 1
+                    if qn >= qN:
+                        bx, by, bz = qx / qn, qy / qn, qz / qn
+                        qx = qy = qz = 0.0
+                        qn = 0
+                elif qn:
+                    qx = qy = qz = 0.0
+                    qn = 0
+                kk += 1
+                if kk & 1:
+                    # łyżwy: "północ" obraca się w osiach czujnika jak pion (kurs liczy skate.py
+                    # z pełnego ułożenia, bo sama suma obrotu wokół pionu przy wymachach nogi ucieka)
+                    a = nx_ + (ny_ * wz - nz_ * wy) * dt2
+                    b = ny_ + (nz_ * wx - nx_ * wz) * dt2
+                    nz_ = nz_ + (nx_ * wy - ny_ * wx) * dt2
+                    d = a * ux + b * uy + nz_ * uz
+                    a -= d * ux
+                    b -= d * uy
+                    nz_ -= d * uz
+                    d = sqrt(a * a + b * b + nz_ * nz_)
+                    nx_ = a / d
+                    ny_ = b / d
+                    nz_ /= d
+                    yw = wx * ux + wy * uy + wz * uz
+                    yr += (yw - yr) * ky
+                    hx = wx - yw * ux
+                    hy = wy - yw * uy
+                    hz = wz - yw * uz
+                    c0 += (hx * hx - c0) * kq
+                    c1 += (hy * hy - c1) * kq
+                    c2 += (hz * hz - c2) * kq
+                    c3 += (hx * hy - c3) * kq
+                    c4 += (hx * hz - c4) * kq
+                    c5 += (hy * hz - c5) * kq
+                    ss += (hx * px + hy * py + hz * pz - ss) * ks
+                    if ss > sth:
+                        if sph <= 0:
+                            sph = 1
+                            steps.append(self.n)
+                    elif ss < -sth:
+                        sph = -1
+                continue
             # ---- lot ----
             as_ += (ar - as_) * 0.5
             if as_ < ffg:
@@ -158,6 +240,11 @@ class Tracker:
                 if lf["win"] <= 0:
                     self.jumps.append(lf)
                     self.land = None
+        if sk:
+            self.nv = [nx_, ny_, nz_]
+            self.q = [qx, qy, qz, qn, fx, fy, fz]
+            self.yr, self.ss, self.sph, self.kk = yr, ss, sph, kk
+            self.cv = [c0, c1, c2, c3, c4, c5]
         self.u = [ux, uy, uz]
         self.al = [alx, aly, alz]
         self.bias = [bx, by, bz]

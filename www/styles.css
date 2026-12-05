@@ -196,3 +196,14 @@ a { color: var(--toe); }
 .seg2.tri button { font-size: 12.5px; padding: 9px 4px; }
 .findrow input[type=number] { flex: 0 0 76px; }
 .findrow .dim { flex: 1; font-size: 12px; align-self: center; }
+
+/* łyżwy */
+.sk-live { display: flex; align-items: center; gap: 16px; padding: 4px 2px 8px; }
+.mini2s { margin: 0; }
+.lap-row { display: flex; align-items: center; gap: 12px; padding: 8px 2px; border-top: 1px solid var(--line); }
+.lap-row:first-of-type { border-top: 0; }
+.lap-row .no { width: 30px; height: 30px; border-radius: 10px; background: var(--card2); display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px; flex: none; }
+.lap-row.best .no { background: var(--toe); color: var(--bg); }
+.lapbar { width: 84px; height: 8px; border-radius: 99px; background: var(--card2); overflow: hidden; flex: none; }
+.lapbar i { display: block; height: 100%; background: var(--toe); border-radius: 99px; }
+.set .h2 { display: block; font-weight: 700; font-size: 14px; margin-top: 4px; }

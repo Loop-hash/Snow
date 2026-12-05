@@ -34,11 +34,17 @@ Czas: `ms` to zegar Snowa (milisekundy od włączenia). Gdy apka wyśle `time <m
   - `imp`: uderzenie [g]
   - `att`: ułożenie deski co ok. 50 ms
 - **`crash`** – wywrotka (eksperymentalne). Pola: `imp` [g].
+- **`skate`** – koniec jazdy na łyżwach (tryb `skate`). Pola:
+  - `n`, `ms` start, `dur` [s], `mv` czas w ruchu [s]
+  - `st` kroki (odepchnięcia obiema nogami), `cad` średnio kroków/min w ruchu, `cadmax` najszybciej
+  - `lapn` kółka, `laps` lista `[start od ms ×0,1 s, czas ×0,1 s, kroki, ±1]` (+1 przeciwnie do zegara)
+  - `spr` sprinty, `sprs` ich łączny czas [s], `tl` / `tr` ostre zwroty w lewo / w prawo, `falls` upadki
+  - `yaw` łączny obrót [°], `k5` kroki co 5 s
 
 Apka pamięta ostatni odebrany numer `i` i po połączeniu wysyła `sync <ten numer>`. Snow dosyła wtedy wszystko nowsze i kończy komunikatem `sync_end`.
 
 ## Komendy
-`hello`, `status`, `start`, `stop`, `cal`, `raw <min>`, `raw off`, `time <ms>`, `sync <nr>`, `files`, `del raw`, `del events`, `cal nose`, `stance regular|goofy`, `arm <cm>`, `sleep` (albo `zzz`), `wake`, `fw ...`, `help`
+`hello`, `status`, `start`, `stop`, `cal`, `raw <min>`, `raw off`, `time <ms>`, `sync <nr>`, `files`, `del raw`, `del events`, `cal nose`, `cal gyro`, `stance regular|goofy`, `arm <cm>`, `mode skate|snow`, `sleep` (albo `zzz`), `wake`, `fw ...`, `help`
 
 ## Sen (sleep.py)
 Głęboki sen bez włącznika. ESP32 we śnie nie słyszy Bluetootha, więc śpiący Snow budzi się na ~2,5 s
@@ -70,3 +76,22 @@ jest z przodu, czyli która strona przechyłu to palce (`{"t":"stance",...}`). W
 W obrocie Snow czuje wtedy siłę odśrodkową ω×(ω×r), przy 360°/s i 25 cm około 1 g, przez co lot ze spinem
 nie wyglądałby na lot. Tracker odejmuje ją od akcelerometru (część z przyspieszenia kątowego pomija).
 Odpowiedź `{"t":"arm","cm":...}`; `hello` i `status` mają `arm`.
+
+## Łyżwy (0.8)
+`mode skate` / `mode snow` przełącza tryb (zapisany w snow_cal.json, odpowiedź `{"t":"mode","mode":...}`,
+`hello` i `status` mają `mode`). Snow jest wtedy w kieszeni, w dowolnym ułożeniu; kalibracja deski nie jest
+potrzebna. `start` / `stop` działają na jazdę na łyżwach.
+
+- Kroki: tracker liczy obrót uda w poziomie (bez obrotu wokół pionu), skate.py co sekundę szuka osi,
+  wokół której noga waha się najmocniej. Jeden cykl wahnięcia = 2 kroki (obie nogi).
+- Kółka: tracker trzyma pełne ułożenie (pion i stały poziomy kierunek), skate.py liczy kurs; każde 360° = kółko.
+- `cal gyro`: sam dryf żyroskopu, Snow leży nieruchomo 3 s (`{"t":"cal","step":"gyro","ok":...}`).
+  W trybie łyżew dryf odświeża się też sam po 4 s zupełnego bezruchu.
+
+Na żywo w trybie łyżew:
+| `t` | kiedy | pola |
+|---|---|---|
+| `live` | co 1 s | `m`: `sk`, `s` (`jazda`/`postoj`), `cad` kroki/min (0 = stoi), `run` nr jazdy, `rt` czas jazdy [s], `st` kroki, `lap` kółka, `hd` stopnie bieżącego kółka, `lt` jego czas [s], `bat`, `raw` |
+| `lap` | po każdym kółku | `n`, `dur` [s], `st` kroki, `d` ±1 |
+| `fall` | upadek w trakcie jazdy | `imp` [g] |
+| `run_start` / `run_drop` | jak przy desce, z `m`: `sk` | |

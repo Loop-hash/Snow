@@ -211,3 +211,135 @@ export function coachJumpText(j) {
   if (Math.abs(j.spin || 0) >= 150) t += ` Obrót ${Math.round(Math.abs(j.spin) / 90) * 90} stopni.`;
   return t;
 }
+
+// ---------- łyżwy ----------
+// Snow w kieszeni liczy kroki (odepchnięcia) i kółka. Prędkości IMU sama nie zmierzy (całkowanie
+// przyspieszenia ucieka po kilku sekundach), więc prędkość = kroki/min × długość kroku.
+// Długość kroku bierzemy z kółek (jeśli znamy długość kółka), z GPS (lodowisko pod chmurką)
+// albo z poprzednich jazd; na początek 2,5 m.
+export const SK_STRIDE = 2.5;
+
+// Długość kółka po lodowisku L×W [m], jadąc ok. 4 m od band (narożniki R 8,5 m jak na hokejowym).
+export function rinkLap(L, W, inset = 4) {
+  const r = Math.max(0, Math.min(8.5, W / 3.5) - inset);
+  const a = L - 2 * inset;
+  const b = W - 2 * inset;
+  return Math.round(2 * (a + b) - (8 - 2 * Math.PI) * r);
+}
+
+// Prędkość [km/h] z kadencji [kroki/min]: przy szybszych krokach odjazd z każdego jest krótszy
+// (sprint), więc długość kroku L zmierzona przy kadencji ref maleje jak (cad/ref)^-0,3.
+export function skSpeed(cad, L, ref) {
+  if (!(cad > 0) || !(L > 0)) return 0;
+  const k = ref > 0 ? Math.pow(cad / ref, -0.3) : 1;
+  return (cad / 60) * L * Math.max(0.6, Math.min(1.4, k)) * 3.6;
+}
+
+// Czy GPS w czasie jazdy był dobry (lodowisko pod chmurką): punkty z dokładnością ≤ 20 m przez większość czasu
+function gpsGood(points, t0, t1) {
+  const n = points.filter((p) => p.t >= t0 && p.t <= t1 && p.acc != null && p.acc <= 20).length;
+  return n >= Math.max(20, 0.5 * (t1 - t0) / 1000);
+}
+
+// opts: { lapM: długość kółka [m] albo 0, strideM: wyuczona długość kroku [m] albo 0 }
+export function skateSession(r, gps = [], opts = {}) {
+  const t1 = r.tsr + (r.dur || 0) * 1000;
+  const laps = (r.laps || []).map((x, k) => ({ no: k + 1, t: r.tsr + x[0] * 100, dur: x[1] / 10, st: x[2], d: x[3] }));
+  const lapSt = laps.reduce((a, x) => a + x.st, 0);
+  let L = 0; let src = '';
+  const g = gpsGood(gps, r.tsr, t1) ? gpsStats(gps, r.tsr, t1) : null;
+  if (opts.lapM > 0 && laps.length && lapSt > 0) {
+    L = (opts.lapM * laps.length) / lapSt; src = 'lap';
+  } else if (g && g.dist > 150 && r.st > 0) {
+    L = g.dist / r.st; src = 'gps';
+  }
+  if (!(L > 0.8 && L < 8)) { L = opts.strideM > 0 ? opts.strideM : SK_STRIDE; src = opts.strideM > 0 ? 'learn' : 'def'; }
+  const st = r.st || 0;
+  const dist = src === 'gps' ? g.dist : st * L;
+  const mv = r.mv || r.dur || 0;
+  const vavg = mv > 0 ? (dist / mv) * 3.6 : 0;
+  const ref = src === 'learn' ? opts.cadRef || r.cad : r.cad;
+  let vmax = skSpeed(r.cadmax || 0, L, ref);
+  if (src === 'gps' && g.vmax) vmax = g.vmax;
+  for (const x of laps) {
+    x.v = opts.lapM > 0 ? (opts.lapM / x.dur) * 3.6 : ((x.st * L) / x.dur) * 3.6;
+    if (src === 'lap' && x.v > vmax) vmax = x.v;
+  }
+  const best = laps.length ? laps.reduce((a, x) => (x.dur < a.dur ? x : a)) : null;
+  return { ...r, laps, stride: L, src, dist, vavg, vmax, best, cw: laps.filter((x) => x.d < 0).length };
+}
+
+export function skateSummary(reports, gps = [], opts = {}) {
+  const list = reports.filter((r) => r.t === 'skate').sort((a, b) => a.tsr - b.tsr);
+  const out = {
+    ses: [], count: list.length, st: 0, laps: 0, dur: 0, mv: 0, dist: 0, vmax: 0, cadmax: 0,
+    spr: 0, tl: 0, tr: 0, falls: 0, best: null, cw: 0, strideCal: 0, src: '',
+  };
+  let calSt = 0; let calD = 0;
+  list.forEach((r, k) => {
+    const s = skateSession(r, gps, opts);
+    s.no = k + 1;
+    out.ses.push(s);
+    out.st += s.st || 0;
+    out.laps += s.laps.length;
+    out.cw += s.cw;
+    out.dur += s.dur || 0;
+    out.mv += s.mv || 0;
+    out.dist += s.dist;
+    out.spr += s.spr || 0;
+    out.tl += s.tl || 0;
+    out.tr += s.tr || 0;
+    out.falls += s.falls || 0;
+    if (s.vmax > out.vmax) out.vmax = s.vmax;
+    if ((s.cadmax || 0) > out.cadmax) out.cadmax = s.cadmax;
+    if (s.best && (!out.best || s.best.dur < out.best.dur)) out.best = { ...s.best, ses: s.no };
+    if (s.src === 'lap' || s.src === 'gps') { calSt += s.st; calD += s.st * s.stride; }
+    if (!out.src || s.src === 'lap' || (s.src === 'gps' && out.src !== 'lap')) out.src = s.src;
+  });
+  if (calSt >= 100) {
+    out.strideCal = calD / calSt;
+    const mvs = out.ses.filter((x) => x.src === 'lap' || x.src === 'gps').reduce((a, x) => a + (x.mv || 0), 0);
+    out.cadCal = mvs > 0 ? (calSt * 60) / mvs : 0;
+  }
+  out.vavg = out.mv > 0 ? (out.dist / out.mv) * 3.6 : 0;
+  return out;
+}
+
+export const SRC_TXT = { lap: 'z kółek', gps: 'z GPS', learn: 'z kroków (długość z poprzednich jazd)', def: 'szacowana z kroków' };
+
+export function skateTip(s) {
+  const turns = (s.tl || 0) + (s.tr || 0);
+  if (turns >= 6 && Math.min(s.tl, s.tr) * 2 < Math.max(s.tl, s.tr)) {
+    const weak = s.tl < s.tr ? 'w lewo' : 'w prawo';
+    return `Ostre zwroty: ${s.tl} w lewo, ${s.tr} w prawo. Poćwicz zwroty ${weak}, żeby obie strony szły tak samo.`;
+  }
+  const n = s.laps ? s.laps.length : 0;
+  if (n >= 6 && (s.cw === 0 || s.cw === n)) {
+    return `Wszystkie ${n} ${plural(n, ['kółko', 'kółka', 'kółek'])} w jedną stronę. Jak będzie luźniej, pojedź kilka w drugą, żeby przekładanka szła obiema nogami.`;
+  }
+  if (s.spr) return `${s.spr} ${plural(s.spr, ['sprint', 'sprinty', 'sprintów'])}, najszybciej ${s.cadmax} kroków na minutę. Krótkie, mocne odepchnięcia, potem odpoczynek przy bandzie.`;
+  if ((s.cad || 0) && s.cad < 60) return `Średnio ${s.cad} kroków na minutę: dużo jazdy na jednej nodze. Dłuższy, mocniejszy wyjazd w bok da więcej prędkości z każdego kroku.`;
+  return `Równa jazda: średnio ${s.cad || 0} kroków na minutę${n ? `, ${n} ${plural(n, ['kółko', 'kółka', 'kółek'])}` : ''}.`;
+}
+
+export function coachSkateText(s, no) {
+  const min = Math.round((s.dur || 0) / 60);
+  let t = `Jazda ${no}. ${min >= 1 ? `${min} ${plural(min, ['minuta', 'minuty', 'minut'])}` : `${Math.round(s.dur || 0)} sekund`}, ${s.st || 0} ${plural(s.st || 0, ['krok', 'kroki', 'kroków'])}`;
+  const n = s.laps ? s.laps.length : 0;
+  if (n) t += `, ${n} ${plural(n, ['kółko', 'kółka', 'kółek'])}`;
+  t += '.';
+  if (s.best) t += ` Najszybsze kółko ${secTxt(s.best.dur)}.`;
+  if (s.falls) t += ` ${s.falls} ${plural(s.falls, ['upadek', 'upadki', 'upadków'])}.`;
+  return t;
+}
+
+const secTxt = (x) => `${Math.round(x)} ${plural(Math.round(x), ['sekunda', 'sekundy', 'sekund'])}`;
+
+export function coachLapText(lap, lapM) {
+  let t = `Kółko ${lap.n}, ${secTxt(lap.dur)}.`;
+  if (lapM > 0 && lap.dur > 0) {
+    const v = Math.round((lapM / lap.dur) * 3.6);
+    t += ` ${v} ${plural(v, ['kilometr', 'kilometry', 'kilometrów'])} na godzinę.`;
+  }
+  return t;
+}

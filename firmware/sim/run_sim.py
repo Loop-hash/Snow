@@ -6,7 +6,8 @@ Scenariusz S: sen i budzenie z apki (sleep, pobudki co 20 s, zzz, wake, samouśp
 Scenariusz F: firmware z apki przez Bluetooth (udane wgranie, potem zepsute i powrót do starego).
 Scenariusz C: Snow przyklejony krzywo i do góry nogami; kalibracja 2-krokowa ma znaleźć nos i palce.
 Scenariusz J: Snow na wiązaniu (27 cm od środka), dwa skoki 360; drugi już z poprawką "arm 27".
-Użycie: python run_sim.py <A|B|S|F|C|J> <katalog_wyj>"""
+Scenariusz K: łyżwy, Snow w kieszeni krzywo: 6 kółek z przerwą, sprint, hamowanie, zwrot, upadek.
+Użycie: python run_sim.py <A|B|S|F|C|J|K> <katalog_wyj>"""
 import sys, os, io, math, random, struct, types, time, traceback, shutil, json
 
 SCEN = sys.argv[1]
@@ -24,6 +25,7 @@ CFG = dict(
     F=dict(rollback=True, swap=False, odr=104.0),
     C=dict(rollback=True, swap=False, odr=104.0),
     J=dict(rollback=True, swap=False, odr=104.0),
+    K=dict(rollback=True, swap=False, odr=103.5),
 )[SCEN]
 END = 226.0 if SCEN in "AB" else 1000.0
 
@@ -119,7 +121,172 @@ def MOUNT(v):
     return [x, -y, -z]
 
 
+# ---------------- łyżwy (scenariusz K) ----------------
+def Rx(a):
+    c, s_ = math.cos(a), math.sin(a)
+    return [[1, 0, 0], [0, c, -s_], [0, s_, c]]
+
+
+def Ry(a):
+    c, s_ = math.cos(a), math.sin(a)
+    return [[c, 0, s_], [0, 1, 0], [-s_, 0, c]]
+
+
+def Rz(a):
+    c, s_ = math.cos(a), math.sin(a)
+    return [[c, -s_, 0], [s_, c, 0], [0, 0, 1]]
+
+
+def mm(A, B):
+    return [[sum(A[i][k] * B[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
+
+
+def mv(A, v):
+    return [A[i][0] * v[0] + A[i][1] * v[1] + A[i][2] * v[2] for i in range(3)]
+
+
+def mT(A):
+    return [[A[j][i] for j in range(3)] for i in range(3)]
+
+
+POCKET = mm(Rz(math.radians(35)), mm(Rx(math.radians(100)), Ry(math.radians(-20))))   # Snow w kieszeni krzywo
+R_P = (0.05, 0.08, -0.25)            # kieszeń względem biodra [m] (udo w dół)
+LAP = [(11, 0), (3.5, 90), (3, 0), (3.5, 90), (11, 0), (3.5, 90), (3, 0), (3.5, 90)]   # 42 s, przeciwnie do zegara
+
+
+def lap_heading(tau):
+    n = int(tau // 42)
+    r = tau - 42 * n
+    h = 360.0 * n
+    for d, turn in LAP:
+        if r <= d:
+            return h + turn * r / d
+        r -= d
+        h += turn
+    return h
+
+
+def smooth(x):
+    x = max(0.0, min(1.0, x))
+    return x * x * (3 - 2 * x)
+
+
+# (od, do, rodzaj, f [Hz], th0, A_th, A_al, A_rho, V [m/s])
+SK_SEG = [
+    (0, 10, "siedzi", 0.25, 90, 0, 0, 0, 0),         # sznuruje łyżwy na ławce: udo leży, Snow w kieszeni
+    (10, 15, "stoi", 0.3, 0, 1, 0, 0, 0),
+    (15, 141, "kolka", 0.6, 20, 12, 12, 8, 3.4),
+    (141, 171, "stoi", 0.3, 0, 1.5, 0, 0, 0),
+    (171, 308, "kolka", 0.6, 20, 12, 12, 8, 3.4),
+    (308, 316, "sprint", 1.4, 30, 20, 18, 12, 6.5),
+    (316, 316.6, "hamuje", 0.0, 30, 0, 0, 0, 1.0),
+    (316.6, 321, "jedzie", 0.6, 20, 12, 12, 8, 3.0),
+    (321, 322.2, "zwrot", 0.6, 20, 12, 12, 8, 3.0),
+    (322.2, 329, "jedzie", 0.6, 20, 12, 12, 8, 3.0),
+    (329, 329.3, "upadek", 0.0, 90, 0, 0, 0, 0),
+    (329.3, 337, "lezy", 0.0, 90, 0, 0, 0, 0),
+    (337, 1e9, "stoi", 0.3, 0, 1, 0, 0, 0),
+]
+_ph = [0.0]
+for _k in range(1, len(SK_SEG)):
+    _ph.append(_ph[-1] + 2 * math.pi * SK_SEG[_k - 1][3] * (SK_SEG[_k - 1][1] - SK_SEG[_k - 1][0]))
+
+
+def sk_seg(t):
+    for k, sg in enumerate(SK_SEG):
+        if sg[0] <= t < sg[1]:
+            return k, sg
+    return len(SK_SEG) - 1, SK_SEG[-1]
+
+
+def sk_heading(t):
+    if t < 15:
+        return 0.0
+    if t < 141:
+        return lap_heading(t - 15)
+    if t < 171:
+        return 1080.0
+    if t < 308:
+        return 1080 + lap_heading(t - 171)
+    h = 1080 + lap_heading(137)
+    h += 90 * smooth((t - 316) / 0.6)            # hamowanie bokiem: obrót 90° w lewo
+    h -= 180 * smooth((t - 321) / 1.2)           # ostry zwrot 180° w prawo
+    return h
+
+
+def sk_params(t):
+    # kąty uda [rad] (zgięcie, odwiedzenie, skręt) i kurs ciała; parametry przechodzą płynnie (0,5 s)
+    k, sg = sk_seg(t)
+
+    def osc(j):          # wahnięcia nogi z odcinka j (faza leci dalej, także po jego końcu)
+        g = SK_SEG[j]
+        ph = _ph[j] + 2 * math.pi * g[3] * (t - g[0])
+        return (g[5] * math.sin(ph), g[6] * math.sin(ph - math.radians(60)), g[7] * math.sin(ph + math.radians(30)))
+    th0 = sg[4]
+    o = osc(k)
+    if k and t - sg[0] < 0.5:                       # płynne przejście (bez skoków prędkości kątowej)
+        w = smooth((t - sg[0]) / 0.5)
+        th0 = SK_SEG[k - 1][4] + (th0 - SK_SEG[k - 1][4]) * w
+        op = osc(k - 1)
+        o = [a * (1 - w) + b * w for a, b in zip(op, o)]
+    if sg[2] == "upadek":
+        th0 = 20 + 70 * smooth((t - 329) / 0.3)
+    if sg[2] == "stoi" and k == len(SK_SEG) - 1:
+        th0 = 90 * (1 - smooth((t - 337) / 1.0))     # wstaje z lodu
+    th = th0 + o[0]
+    al, rho = o[1], o[2]
+    return math.radians(th), math.radians(al), math.radians(rho), math.radians(sk_heading(t))
+
+
+def sk_R(t):
+    th, al, rho, psi = sk_params(t)
+    return mm(Rz(psi), mm(Ry(th), mm(Rx(al), Rz(rho))))
+
+
+def sk_vel(t):
+    k, sg = sk_seg(t)
+    V = sg[8]
+    if k and t - sg[0] < 0.5 and sg[2] != "hamuje":
+        V = SK_SEG[k - 1][8] + (V - SK_SEG[k - 1][8]) * smooth((t - sg[0]) / 0.5)
+    if sg[2] == "hamuje":
+        V = 6.5 + (1.0 - 6.5) * smooth((t - 316) / 0.6)
+        psi = math.radians(sk_heading(316))      # ślizg bokiem: jedzie dalej prosto
+    else:
+        psi = math.radians(sk_heading(t))
+    return [V * math.cos(psi), V * math.sin(psi), 0.0]
+
+
+def skate_sample(t):
+    h = 0.002
+    R0, Rp, Rm = sk_R(t), sk_R(t + h), sk_R(t - h)
+    W = mm(mT(R0), [[(Rp[i][j] - Rm[i][j]) / (2 * h) for j in range(3)] for i in range(3)])
+    Rws = mm(R0, POCKET)
+    gyr_t = [W[2][1], W[0][2], W[1][0]]          # rad/s w osiach uda
+    gyr = mv(mT(POCKET), gyr_t)
+    pp, p0, pm = mv(Rp, R_P), mv(R0, R_P), mv(Rm, R_P)
+    vp, vm = sk_vel(t + h), sk_vel(t - h)
+    acc = [(pp[i] - 2 * p0[i] + pm[i]) / (h * h) + (vp[i] - vm[i]) / (2 * h) for i in range(3)]
+    k, sg = sk_seg(t)
+    if sg[2] in ("kolka", "jedzie", "sprint", "zwrot"):       # odepchnięcia: ciało przyspiesza
+        f = sg[3]
+        ps = math.radians(sk_heading(t))
+        acc[0] += 0.8 * math.cos(2 * math.pi * 2 * f * t) * math.cos(ps)
+        acc[1] += 0.8 * math.cos(2 * math.pi * 2 * f * t) * math.sin(ps)
+    fw = [acc[0] / 9.81, acc[1] / 9.81, acc[2] / 9.81 + 1.0]
+    if 329.25 <= t < 329.3:                       # uderzenie o lód
+        fw = [fw[0] + 2.5, fw[1] - 1.5, fw[2] + 4.5]
+    fs = mv(mT(Rws), fw)
+    gn = 0.4 if sg[2] != "upadek" else 8.0
+    acc_s = [fs[i] + random.gauss(0, 0.02) for i in range(3)]
+    gyr_s = [math.degrees(gyr[i]) + BIAS[i] + random.gauss(0, gn) for i in range(3)]
+    return acc_s, gyr_s
+
+
 def sample(t):
+    if SCEN == "K":
+        acc, gyr = skate_sample(t)
+        clip = lambda x: max(-32768, min(32767, int(round(x))))
+        return [clip(x / 0.070) for x in gyr] + [clip(x / 0.000488) for x in acc]
     phi, dphi, dyaw, f, an, gn = motion(t)
     p = math.radians(phi)
     if f is None:
@@ -403,6 +570,44 @@ elif SCEN == "J":
     ok = (not any(t < 30 for t, _, _ in jumps) and len([j for j in jumps if j[0] > 40]) == 1
           and abs(abs([j for j in jumps if j[0] > 40][0][1]) - 360) < 25 and arm and arm[0]["cm"] == 27)
     print("WIĄZANIE:", "OK" if ok else "BŁĄD")
+    sys.exit(0 if ok else 1)
+elif SCEN == "K":
+    events += [(3.0, connect(185)), (3.5, write("time 1764590000000")), (5.0, write("mode skate")),
+               (6.0, write("status")), (390.0, write("mode snow")), (391.0, write("status"))]
+    END = 392.0
+    try:
+        import main  # noqa
+    finally:
+        sys.stdout = real_stdout
+    with open("phone.txt", "w") as f:
+        for t, l in PHONE:
+            f.write("%7.2f  %s\n" % (t, l))
+    open("console.txt", "w").write(out.getvalue())
+    L = [(t, json.loads(l)) for t, l in PHONE]
+    rep = [d for _, d in L if d.get("t") == "skate"]
+    laps = [(round(t), d["n"], d["dur"], d["st"], d["d"]) for t, d in L if d.get("t") == "lap"]
+    lv = lambda a, b, k: [d.get(k) for t, d in L if d.get("t") == "live" and a <= t <= b]
+    modes = [d.get("mode") for _, d in L if d.get("t") in ("mode", "status")]
+    early = [d for t, d in L if d.get("t") == "run_start" and t < 15]
+    print("kółka (czas, nr, s, kroki, kier.):", laps)
+    print("kadencja: kółka", sorted(set(lv(60, 130, "cad"))), "sprint", lv(312, 316, "cad"),
+          "| w przerwie", sorted(set(lv(146, 168, "cad"))), "| stan w przerwie", sorted(set(lv(146, 168, "s"))))
+    print("tryb:", modes, "| start za wcześnie:", early)
+    r = rep[0] if rep else {}
+    if rep:
+        print("raport: %s" % {k: v for k, v in r.items() if k not in ("k5", "laps")})
+        print("k5 (pierwsze 12):", r["k5"][:12], "len", len(r["k5"]))
+    exp_cyc = (126 + 137) * 0.6 + 8 * 1.4 + (329 - 316.6) * 0.6
+    print("oczekiwane kroki ok. %d" % (2 * exp_cyc))
+    ok = (len(rep) == 1 and not early and modes[:2] == ["skate", "skate"] and modes[-2:] == ["snow", "snow"]
+          and r["lapn"] == 6 and all(x[4] == 1 for x in laps) and len(laps) == 6
+          and abs(r["st"] - 2 * exp_cyc) <= 0.08 * 2 * exp_cyc
+          and abs(r["yaw"] - 2070) <= 60
+          and r["spr"] >= 1 and r["tl"] == 1 and r["tr"] == 1 and r["falls"] == 1
+          and 60 <= r["cad"] <= 85 and r["cadmax"] >= 150
+          and all(abs(x[2] - 42) <= 3 for k, x in enumerate(laps) if k not in (0, 3))
+          and abs(laps[3][2] - 72) <= 3 and all(c == 0 for c in lv(146, 168, "cad")))
+    print("ŁYŻWY:", "OK" if ok else "BŁĄD")
     sys.exit(0 if ok else 1)
 elif SCEN == "C":
     events += [(3.0, connect(185)), (3.5, write("time 1764590000000")), (4.0, write("cal")),
