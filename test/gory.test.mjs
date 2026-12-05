@@ -86,6 +86,7 @@ console.log('gory: OK', { drzew: nT, krok: t.step });
     const surf = /NMPT/.test(u.pathname);
     let t = `ncols ${w}\nnrows ${h}\nxllcorner ${x0}\nyllcorner ${y0}\ncellsize ${cs}\nNODATA_value -9999\n`;
     for (let r = 0; r < h; r++) { const row = []; for (let c = 0; c < w; c++) { const x = x0 + (c + 0.5) * cs, y = y1 - (r + 0.5) * cs; row.push((Z(x, y) + (surf && (Math.round(x / 9) + Math.round(y / 9)) % 3 === 0 ? 15 : 0)).toFixed(2)); } t += row.join(' ') + '\n'; }
+    if (surf) t = `--wcs\r\nContent-Type: text/xml\r\nContent-ID: wcs.xml\r\n\r\n<gml:RectifiedGridCoverage><gml:name>x</gml:name></gml:RectifiedGridCoverage>\r\n--wcs\r\nContent-Type: image/x-aaigrid\r\nContent-Transfer-Encoding: binary\r\nContent-ID: coverage/out.asc\r\n\r\n${t.replace(/\n/g, '\r\n')}--wcs--\r\n`;
     return { ok: true, status: 200, text: async () => t };
   };
   const grids = await G.gpGrids('nmt', 556000, 188000, 2300, 1500, 1, () => {});
@@ -101,6 +102,12 @@ console.log('gory: OK', { drzew: nT, krok: t.step });
   assert.ok(calls.includes('GetCoverage DSM_PL-KRON86-NH'), 'NMPT: warstwa z GetCapabilities');
   assert.ok(msgs.some((m) => /rzeźbę terenu.*1\/1/.test(m)) && msgs.some((m) => /las/.test(m)), msgs.join(' | '));
   assert.ok(Math.abs((G.hAt(t, 300, 200) - G.hAt(t, 0, 0)) - (Z(556400, 188300) - Z(556100, 188100))) < 0.5, 'wysokość w środku góry');
+  // las doliczony do gotowej góry bez lasu
+  const bare = await G.gpBuild({ x0: 556100, y0: 188100, w: 600, h: 400 }, 'Bez lasu', false, () => {});
+  assert.equal(bare.trees.length, 0);
+  const g0 = G.demGrid(bare); assert.ok(Math.abs(G.sampler([g0])(556100 + 300, 188100 + 200) - Z(556400, 188300)) < 0.6, 'siatka z gotowej góry');
+  const wf = await G.gpForest(bare, () => {});
+  assert.ok(wf.trees.length / 3 > 50 && wf.dem === bare.dem, 'las doliczony: ' + wf.trees.length / 3);
   // błąd usługi
   globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => '<ServiceExceptionReport><ServiceException code="InvalidParameterValue">Coverage not found</ServiceException></ServiceExceptionReport>' });
   await assert.rejects(G.gpGrids('nmt', 600000, 200000, 500, 500, 5), /Coverage not found/);

@@ -373,7 +373,10 @@
       const url = `${GP[kind].url}?SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&FORMAT=image/x-aaigrid&COVERAGE=${encodeURIComponent(cov)}&BBOX=${x0},${y0},${x1},${y1}&CRS=EPSG:2180&RESPONSE_CRS=EPSG:2180&WIDTH=${w}&HEIGHT=${h}`;
       let txt;
       try { txt = await fetchRetry(url); } catch (e) { if (e.net) throw e; last = e; continue; }
-      if (!/^\s*ncols/i.test(txt)) { const m = /<ServiceException[^>]*>([\s\S]*?)<\/ServiceException>/i.exec(txt); last = new Error('Geoportal: ' + (m ? m[1].replace(/<[^>]+>/g, '').trim().slice(0, 160) : 'nieoczekiwana odpowiedź')); continue; }
+      // NMPT przychodzi jako multipart (opis GML + część image/x-aaigrid): bierzemy część od "ncols"
+      const at = txt.search(/(^|\n)[ \t]*ncols[ \t]/i);
+      if (at < 0) { const m = /<ServiceException[^>]*>([\s\S]*?)<\/ServiceException>/i.exec(txt); last = new Error('Geoportal: ' + (m ? m[1].replace(/<[^>]+>/g, '').trim().slice(0, 160) : 'nieoczekiwana odpowiedź (' + txt.slice(0, 60).replace(/\s+/g, ' ') + ')')); continue; }
+      if (at > 0) txt = txt.slice(at).replace(/^\s+/, '');
       const g = parseAsc(txt, kind + ' ' + cov); let nan = 0; for (let k = 0; k < g.data.length; k++) if (isNaN(g.data[k])) nan++;
       if (nan === g.data.length) { last = new Error('Geoportal nie ma danych dla tego miejsca'); last.empty = true; continue; }
       gpCov[kind] = cov; return g;
@@ -453,6 +456,20 @@
     }
     say('Liczę teren i las…'); await sleep(30);
     return buildTerrain(nmt, nmpt, name, a.x0, a.y0, a.w, a.h, nmpt.length ? P.rP : 1);
+  }
+  // siatka NMT odtworzona z gotowej góry (żeby doliczyć las bez ponownego pobierania terenu)
+  function demGrid(t) {
+    const n = t.nx, m = t.ny, data = new Float32Array(n * m);
+    for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) data[(m - 1 - j) * n + i] = t.zmin + t.dem[j * n + i] * t.zs;
+    return { nc: n, nr: m, cs: t.step, x0: t.x0, y0: t.y0, data, name: 'teren' };
+  }
+  // las z NMPT dla istniejącej góry: ten sam teren, nowe drzewa
+  async function gpForest(t, onMsg) {
+    const P = gpPlan(t.w, t.h, true);
+    const nmpt = await gpGrids('nmpt', t.x0, t.y0, t.w, t.h, P.rP, (k, n) => { if (onMsg) onMsg(`Pobieram las (NMPT) ${k}/${n}…`); });
+    if (onMsg) onMsg('Liczę drzewa…'); await sleep(30);
+    const t2 = buildTerrain([demGrid(t)], nmpt, t.name, t.x0, t.y0, t.w, t.h, P.rP);
+    return Object.assign({}, t, { trees: t2.trees, ts: t2.ts, th: t2.th });
   }
   // ośrodki narciarskie w okolicy punktu: nazwane obszary narciarskie z OSM i skupiska wyciągów, które do żadnego nie należą
   async function findResorts(lat, lon, R = 8000) {
@@ -591,6 +608,6 @@
   const objectsDoc = (t, objects, updatedAt, by) => ({ v: 1, id: t.id, name: t.name, objects, updatedAt: updatedAt || Date.now(), by: by || 'snow' });
 
   const api = { clamp, ile, W, slug, uid, b64ToBuf, bufToB64, utf8ToB64, b64ToUtf8, GEO, hAt, finish, terenToJSON, terenFrom, packJSON, packFrom,
-    parseAsc, sampler, extent, overview, gridStep, buildTerrain, LIFT, ROAD, roadKind, bboxWGS, overpassQuery, ovArea, fetchOSM, projOSM, clipRuns, joinLines, osmToObjects, freshOSM, drawOSM, fitSlope, cropUI, gpGrids, gpPlan, gpPreview, gpBuild, findPlace, placeArea, widerArea, cropArea, findResorts, resortsFrom, unionPlace, GitHub, objectsDoc };
+    parseAsc, sampler, extent, overview, gridStep, buildTerrain, LIFT, ROAD, roadKind, bboxWGS, overpassQuery, ovArea, fetchOSM, projOSM, clipRuns, joinLines, osmToObjects, freshOSM, drawOSM, fitSlope, cropUI, gpGrids, gpPlan, gpPreview, gpBuild, findPlace, placeArea, widerArea, cropArea, findResorts, resortsFrom, unionPlace, demGrid, gpForest, GitHub, objectsDoc };
   (typeof window !== 'undefined' ? window : globalThis).SnowGory = api;
 })();

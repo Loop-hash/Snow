@@ -60,7 +60,7 @@ export function createMapa({ toast, rerender, esc, log }) {
         <small>${s.zmax ? `${s.zmax - s.zmin} m przewyższenia · ${(s.w / 1000).toFixed(1)}×${(s.h / 1000).toFixed(1)} km` : ''}</small>
         <small>${G.ile(nl, G.W.lift)} · ${G.ile(np, G.W.piste)} · ${G.ile(Math.round(s.trees || 0), G.W.tree)}</small>${badge}
         ${conf && c ? '<small>Zniknie też z GitHuba i z edytora.</small>' : ''}<div class="btns">${conf ? `<button class="btn ghost" data-act="m-del-no">Nie</button><button class="btn red" data-act="m-del-yes" data-id="${esc(r.id)}">Usuń na pewno</button>`
-          : `<button class="btn lime" data-act="m-3d" data-id="${esc(r.id)}">Zobacz 3D</button><button class="btn" data-act="m-osm" data-id="${esc(r.id)}" ${M.osmBusy ? 'disabled' : ''}>${M.osmBusy === r.id ? 'Pobieram…' : 'Dodaj z OSM'}</button><button class="btn ghost" data-act="m-del" data-id="${esc(r.id)}">Usuń</button>`}</div></div></div>`;
+          : `<button class="btn lime" data-act="m-3d" data-id="${esc(r.id)}">Zobacz 3D</button><button class="btn" data-act="m-osm" data-id="${esc(r.id)}" ${M.osmBusy ? 'disabled' : ''}>${M.osmBusy === r.id ? 'Pobieram…' : 'Dodaj z OSM'}</button>${s.trees ? '' : `<button class="btn" data-act="m-forest" data-id="${esc(r.id)}" ${M.forest ? 'disabled' : ''}>${M.forest && M.forest.id === r.id ? esc(M.forest.msg) : 'Dodaj las'}</button>`}<button class="btn ghost" data-act="m-del" data-id="${esc(r.id)}">Usuń</button>`}</div></div></div>`;
     }).join('');
     h += '</section><button class="btn lime wide" data-act="m-import">Importuj górę</button>';
     h += `<section class="card"><span class="h">Skąd teren</span><p class="dim">Rzeźba terenu (NMT) i las (NMPT) pobierają się same z Geoportalu GUGiK: wpisz nazwę stoku albo miejscowości i zaznacz obszar. Pliki .asc możesz też wczytać ręcznie.</p>
@@ -209,11 +209,11 @@ export function createMapa({ toast, rerender, esc, log }) {
       const I = M.imp, { ov, R } = I, f = ov.f;
       try {
         let t;
-        if (I.src === 'gp') t = await G.gpBuild(G.cropArea(ov, R), I.name.trim() || 'Nowa góra', I.forest, (m) => { if (/^Las się nie/.test(m)) toast(m); else busy(m); });
+        if (I.src === 'gp') t = await G.gpBuild(G.cropArea(ov, R), I.name.trim() || 'Nowa góra', I.forest, (m) => { if (/^Las się nie/.test(m)) { toast(m); if (log) log(m); } else busy(m); });
         else { await busy('Liczę teren i las…'); t = G.buildTerrain(I.grids.nmt, I.grids.nmpt, I.name.trim() || 'Nowa góra', ov.minX + R.x * f, ov.maxY - (R.y + R.h) * f, R.w * f, R.h * f); }
         const taken = new Set((await store.allMountains()).map((r) => r.id)); let id = t.id, k = 2; while (taken.has(id)) id = t.id + '-' + k++; t.id = id;
         let objs = [], msg = '';
-        if (I.osm) { await busy('Dodaję obiekty z OpenStreetMap…'); try { const r = G.osmToObjects(I.data && !I.data.light ? I.data : await G.fetchOSM(t), t, []); objs = r.objects; msg = ' ' + r.text; } catch (e) { msg = ' OpenStreetMap nie odpowiedział, później użyj Dodaj z OSM.'; } }
+        if (I.osm) { await busy('Dodaję obiekty z OpenStreetMap…'); try { const r = G.osmToObjects(I.data && !I.data.light ? I.data : await G.fetchOSM(t), t, []); objs = r.objects; msg = ' ' + r.text; } catch (e) { msg = ' OpenStreetMap nie odpowiedział, później użyj Dodaj z OSM.'; if (log) log('OSM (budowa): ' + e.message); } }
         await busy('Zapisuję…');
         await store.putMountain(record(t, objs));
         store.setSetting('goryUsuniete', deleted().filter((x) => x !== t.id));
@@ -226,6 +226,7 @@ export function createMapa({ toast, rerender, esc, log }) {
     }
     if (a === 'm-imp-fit') { const I = M.imp; if (I && I.fit) { I.R = Object.assign({}, I.fit); if (I.ui) I.ui.draw(); } return true; }
     if (a === 'm-osm') { addOSM(el.dataset.id); return true; }
+    if (a === 'm-forest') { addForest(el.dataset.id); return true; }
     if (a === 'm-imp-osm') { if (M.imp && M.imp.ov) loadOverlay(M.imp); return true; }
     if (a === 'm-sync') { sync(false); return true; }
     if (a === 'm-del') { M.del = el.dataset.id; rerender(); return true; }
@@ -240,6 +241,17 @@ export function createMapa({ toast, rerender, esc, log }) {
     if (a === 'm-3d') { open3d(el.dataset.id); return true; }
     if (a === 'm-3d-close') { const o = document.getElementById('m3d'); if (o) o.remove(); return true; }
     return false;
+  }
+  async function addForest(id) {   // las z NMPT dla góry, która go nie ma
+    if (M.forest) return; M.forest = { id, msg: 'Pobieram las…' }; rerender();
+    try {
+      const r = await store.getMountain(id), t = await G.gpForest(G.terenFrom(r.teren), (m) => { M.forest.msg = m; rerender(); });
+      r.teren = G.terenToJSON(t); r.stats = stats(t); r.thumb = thumb(t, r.objects); r.terenDirty = true; await store.putMountain(r);
+      M.forest = null; await load(); rerender();
+      toast(t.trees.length ? `Dodano las: ${G.ile(t.trees.length / 3, G.W.tree)}.` : 'NMPT pobrane, ale nie znalazłem drzew w tym obszarze.');
+      if (log) log(`Las ${r.name}: ${t.trees.length / 3} drzew.`);
+      if (gh()) sync(true);
+    } catch (e) { M.forest = null; rerender(); toast('Las: ' + e.message); if (log) log('Las (NMPT): ' + e.message); }
   }
   async function addOSM(id) {   // dociągnij z OSM to, czego jeszcze nie ma (np. drogi do starej góry)
     if (M.osmBusy) return; M.osmBusy = id; rerender();
@@ -276,7 +288,8 @@ export function createMapa({ toast, rerender, esc, log }) {
           await store.putMountain(r); down++; continue;
         }
         let changed = false;
-        if (rm.shaT !== r.shaT) { const t = await g.getTerrain(rm.id); r.teren = G.terenToJSON(t); r.stats = stats(t); r.shaT = rm.shaT; changed = true; down++; }
+        if (r.terenDirty) { r.shaT = await g.putTerrain(G.terenFrom(r.teren), rm.shaT, 'Apka'); r.terenDirty = false; changed = true; up++; }
+        else if (rm.shaT !== r.shaT) { const t = await g.getTerrain(rm.id); r.teren = G.terenToJSON(t); r.stats = stats(t); r.shaT = rm.shaT; changed = true; down++; }
         if (rm.shaO && rm.shaO !== r.shaO) {
           const doc = await g.getObjects(rm.id);
           if (!r.dirty || (doc.updatedAt || 0) >= (r.updatedAt || 0)) { r.objects = doc.objects; r.updatedAt = doc.updatedAt; r.name = doc.name || r.name; r.dirty = false; down++; }

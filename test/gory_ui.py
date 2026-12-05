@@ -81,7 +81,11 @@ def geoportal(route):
         A = A + np.where(((np.abs(XX - X0 - 90) < 40) | (np.abs(XX - X0 - 340) < 40)) & ((np.round(XX / 7) + np.round(YY / 7)) % 2 == 0), 18, 0)
     A = np.where((XX < X0 - 3000) | (YY > Y0 + 4000), -9999, A)   # kawałek bez danych, jak granica kraju
     import io; b = io.StringIO(); b.write(f"ncols {w}\nnrows {h}\nxllcorner {x0}\nyllcorner {y0}\ncellsize {cs}\nNODATA_value -9999\n"); np.savetxt(b, A, fmt='%.2f')
-    route.fulfill(status=200, headers=hdr, body=b.getvalue())
+    body = b.getvalue()
+    if surf:   # jak prawdziwa usługa NMPT: multipart/related z opisem GML i danymi ASC
+        body = '--wcs\r\nContent-Type: text/xml\r\n\r\n<gml:RectifiedGridCoverage/>\r\n--wcs\r\nContent-Type: image/x-aaigrid\r\nContent-ID: coverage/out.asc\r\n\r\n' + body + '\r\n--wcs--\r\n'
+        hdr = dict(hdr, **{'Content-Type': 'multipart/related; boundary="wcs"'})
+    route.fulfill(status=200, headers=hdr, body=body)
 CEN = T.transform(X0 + NC / 2, Y0 + NR / 2); BB = [T.transform(X0, Y0), T.transform(X0 + NC, Y0 + NR)]
 def nominatim(route):
     route.fulfill(status=200, headers={'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json'}, body=json.dumps([
@@ -136,7 +140,7 @@ try:
         app.click('[data-act=m-imp-build]'); app.wait_for_selector('.mtn', timeout=60000); app.wait_for_timeout(2500)
         print('lista:', app.locator('.mtn').first.inner_text().replace('\n', ' | ')); app.screenshot(path=OUT + '/a5_lista.png')
         print('GitHub po imporcie:', sorted(FILES), COMMITS)
-        app.click('[data-act=m-import]'); app.fill('#mQ', 'Spytkowice wyciąg'); app.press('#mQ', 'Enter'); app.wait_for_selector('.prow', timeout=10000)
+        app.click('[data-act=m-import]'); app.click('label.sw:has(#mForest)'); app.fill('#mQ', 'Spytkowice wyciąg'); app.press('#mQ', 'Enter'); app.wait_for_selector('.prow', timeout=10000)
         app.screenshot(path=OUT + '/g1_szukaj.png'); app.click('.prow >> nth=1')
         app.wait_for_function("/który ośrodek/.test(document.body.innerText)", timeout=15000); app.wait_for_timeout(200)
         print('ośrodki:', [x.replace('\n', ' | ') for x in app.locator('.prow').all_inner_texts()]); app.screenshot(path=OUT + '/g1b_osrodki.png')
@@ -146,6 +150,8 @@ try:
         app.click('[data-act=m-imp-build]'); app.wait_for_function("document.querySelectorAll('.mtn').length >= 2", timeout=90000); app.wait_for_timeout(1500)
         print('geoportal zapytania:', sorted(set(GP_CALLS)), '| góry:', [x.replace('\n', ' | ') for x in app.locator('.mtn').all_inner_texts()])
         app.screenshot(path=OUT + '/g3_lista.png')
+        n0 = len(COMMITS); app.click('[data-act=m-forest]'); app.wait_for_function("!document.querySelector('[data-act=m-forest]')", timeout=60000); app.wait_for_timeout(2500)
+        print('po Dodaj las:', [x.split('\n')[2] for x in app.locator('.mtn').all_inner_texts()], '| commity:', COMMITS[n0:])
         app.click('[data-act=m-3d] >> nth=0'); app.wait_for_timeout(5000); app.screenshot(path=OUT + '/g4_3d.png'); app.click('[data-act=m-3d-close]')
         app.click('[data-act=m-3d] >> nth=-1'); app.wait_for_timeout(5000); app.screenshot(path=OUT + '/a6_3d.png')
         app.click('[data-act=m-3d-close]')
