@@ -80,9 +80,9 @@ def motion(t):
                 return 0, 0, 0, (0.0, 0.0, 4.0), 0.2, 2.0
         return 0, 0, 0, None, 0.003, 0.15
     if SCEN == "C":
-        if 14 <= t < 22:                                   # przód deski podniesiony o 30° (krok 2/2)
-            th = math.radians(30)
-            return 0, 0, 0, (math.sin(th), 0.0, math.cos(th)), 0.003, 0.15
+        if 14 <= t < 22:                                   # przód deski podniesiony ~30° w rękach (krok 2/2): drży i się buja
+            th = math.radians(30 + 3 * math.sin(2 * math.pi * 0.7 * t))
+            return 0, 0, 0, (math.sin(th), 0.0, math.cos(th)), 0.03, 6.0
         if 28 <= t < 40:                                   # deska na palcach, 30° (regular)
             return 30, 0, 0, None, 0.003, 0.15
         if 46 <= t < 58:                                   # na piętach, 25°

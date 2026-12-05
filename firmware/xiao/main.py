@@ -40,7 +40,7 @@ from tracker import Tracker
 from detect import Detector
 from skate import Skate
 
-VERSION = "0.8.1"
+VERSION = "0.8.2"
 AUTO_MIN = getattr(C, "AUTO_SLEEP_MIN", 30)   # config.py nie przychodzi z apki, więc nowe ustawienia mają domyślne
 DATA = "data"
 EVENTS = DATA + "/events.jsonl"
@@ -256,14 +256,15 @@ class Snow:
         acc = [m[ai + j] * ACC_SCALE for j in range(3)]
         an = vnorm(acc)
         still = spread < 3.0 and 0.92 < an < 1.08
-        return [m[gi + j] for j in range(3)], acc, still
+        aspread = max(hi[ai + j] - lo[ai + j] for j in range(3)) * ACC_SCALE
+        return [m[gi + j] for j in range(3)], acc, still, spread, aspread
 
     def boot_cal(self):
         print("Kalibracja żyroskopu - nie ruszaj przez 2 s...")
         r = self.collect(1500)
         if r is None:
             raise OSError("IMU nie daje danych")
-        g, a, still = r
+        g, a, still = r[0], r[1], r[2]
         if still:
             self.tr.bias = g
             self.save_cal()
@@ -285,7 +286,7 @@ class Snow:
         time.sleep_ms(2000)
         r = self.collect(3000)
         if r and r[2]:
-            g, a, _ = r
+            g, a = r[0], r[1]
             new_up = vunit(a)
             o = self.up
             if self.nose and (o[0] * new_up[0] + o[1] * new_up[1] + o[2] * new_up[2]) < 0.94:
@@ -313,8 +314,10 @@ class Snow:
         self.say("Kalibracja 2/2: podnieś przód deski (przednia noga) i trzymaj 5 s...")
         time.sleep_ms(2000)
         r = self.collect(3000)
-        if not (r and r[2]):
-            self.say("Kalibracja nieudana - coś się ruszało, spróbuj jeszcze raz")
+        # Tu liczy się tylko średni kierunek grawitacji, więc drżenie rąk przy trzymaniu deski nie
+        # przeszkadza (uśrednia się). Odpada tylko wyraźne machanie albo przechylanie w trakcie.
+        if not (r and r[3] < 60 and r[4] < 0.5 and 0.9 < vnorm(r[1]) < 1.1):
+            self.say("Kalibracja nieudana - deska się bujała, trzymaj ją spokojniej (albo oprzyj przód o coś)")
             self.publish({"t": "cal", "step": "nose", "ok": False})
             return
         u2 = vunit(r[1])

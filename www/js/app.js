@@ -126,7 +126,7 @@ function calCard(on) {
       <div class="kv"><span>Przednia noga</span><span class="seg2 mini"><button class="${stance === 'regular' ? 'on' : ''}" data-act="stance" data-v="regular" ${on ? '' : 'disabled'}>Lewa (regular)</button><button class="${stance === 'goofy' ? 'on' : ''}" data-act="stance" data-v="goofy" ${on ? '' : 'disabled'}>Prawa (goofy)</button></span></div>
       <ol class="steps">
         <li><b>Deska płasko</b>, nie ruszaj 5 s.${mark(S.cal.flat)}</li>
-        <li><b>Podnieś przód deski</b> (tam, gdzie przednia noga) o 20–40° i trzymaj 5 s.${mark(nose)}</li></ol>
+        <li><b>Podnieś przód deski</b> (tam, gdzie przednia noga) o 20–40° i trzymaj 5 s. Lekkie drżenie rąk nie przeszkadza; najwygodniej oprzeć nos o schodek albo torbę. Gdzie jest Snow, nie ma znaczenia: cała deska przechyla się tak samo.${mark(nose)}</li></ol>
       <div class="btns"><button class="btn" data-act="cal" data-step="flat" ${dis}>${busy('flat') ? 'Krok 1… nie ruszaj' : 'Krok 1: płasko'}</button>
         <button class="btn ${S.cal.flat ? 'lime' : ''}" data-act="cal" data-step="nose" ${dis}>${busy('nose') ? 'Krok 2… trzymaj' : 'Krok 2: przód w górę'}</button></div>
       ${nose ? '<p class="dim">Snow wie, gdzie jest nos deski i która krawędź to palce.</p>' : '<p class="dim">Bez kroku 2 Snow zakłada, że jest przyklejony prosto (oś X w stronę nosa).</p>'}
