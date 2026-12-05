@@ -70,3 +70,44 @@ const b = r.objects.find((o) => o.t === 'building'); assert.equal(b.h, 6); asser
 assert.match(G.overpassQuery(t), /aerialway/);
 assert.deepEqual([1, 2, 5, 12, 22, 25, 1000].map((n) => G.ile(n, G.W.lift)), ['1 wyciąg', '2 wyciągi', '5 wyciągów', '12 wyciągów', '22 wyciągi', '25 wyciągów', '1000 wyciągów'].map((x) => x.replace('1000', (1000).toLocaleString('pl-PL'))));
 console.log('gory: OK', { drzew: nT, krok: t.step });
+
+// ---------- Geoportal (udawany WCS) ----------
+{
+  const Z = (x, y) => 500 + 0.05 * (x - 556000) + 0.08 * (y - 188000) + 6 * Math.sin(x / 70) * Math.cos(y / 90);
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    const u = new URL(url); calls.push(u.searchParams.get('REQUEST') + ' ' + (u.searchParams.get('COVERAGE') || ''));
+    if (u.searchParams.get('REQUEST') === 'GetCapabilities') {
+      const isN = /NMPT/.test(u.pathname);
+      return { ok: true, status: 200, text: async () => `<WCS_Capabilities><Service><name>WCS</name></Service><ContentMetadata><CoverageOfferingBrief><name>${isN ? 'DSM_PL-KRON86-NH' : 'DTM_PL-EVRF2007-NH'}</name></CoverageOfferingBrief><CoverageOfferingBrief><name>${isN ? 'NMPT_PODGLAD' : 'DTM_PL-KRON86-NH_TIFF'}</name></CoverageOfferingBrief></ContentMetadata></WCS_Capabilities>` };
+    }
+    const [x0, y0, x1, y1] = u.searchParams.get('BBOX').split(',').map(Number), w = +u.searchParams.get('WIDTH'), h = +u.searchParams.get('HEIGHT'), cs = (x1 - x0) / w;
+    assert.ok(Math.abs(cs - (y1 - y0) / h) < 1e-9, 'kwadratowe komórki'); assert.ok(w <= 1010 && h <= 1010, 'kafelek ≤ 1000 px: ' + w + '×' + h);
+    const surf = /NMPT/.test(u.pathname);
+    let t = `ncols ${w}\nnrows ${h}\nxllcorner ${x0}\nyllcorner ${y0}\ncellsize ${cs}\nNODATA_value -9999\n`;
+    for (let r = 0; r < h; r++) { const row = []; for (let c = 0; c < w; c++) { const x = x0 + (c + 0.5) * cs, y = y1 - (r + 0.5) * cs; row.push((Z(x, y) + (surf && (Math.round(x / 9) + Math.round(y / 9)) % 3 === 0 ? 15 : 0)).toFixed(2)); } t += row.join(' ') + '\n'; }
+    return { ok: true, status: 200, text: async () => t };
+  };
+  const grids = await G.gpGrids('nmt', 556000, 188000, 2300, 1500, 1, () => {});
+  assert.equal(grids.length, 6, 'kafelki 3×2');
+  const zs = G.sampler(grids); let worst = 0;
+  for (let k = 0; k < 4000; k++) { const x = 556000 + Math.random() * 2300, y = 188000 + Math.random() * 1500; worst = Math.max(worst, Math.abs(zs(x, y) - Z(x, y))); }
+  for (const x of [556999.7, 557000, 557000.4, 558000.2]) { const v = zs(x, 188999.9); assert.ok(!isNaN(v), 'szew kafelków ' + x); }
+  assert.ok(worst < 0.2, 'siatka z kafelków zgadza się z terenem, max błąd ' + worst.toFixed(3));
+  assert.ok(calls.some((c) => c === 'GetCoverage DTM_PL-EVRF2007-NH'));
+  const P = G.gpPlan(1610, 3260, true); assert.equal(P.rP, 2); assert.ok(P.mb >= 8 && P.mb <= 16, 'szacunek MB ' + P.mb);
+  const msgs = [], t = await G.gpBuild({ x0: 556100, y0: 188100, w: 600, h: 400 }, 'Testowa', true, (m) => msgs.push(m));
+  assert.ok(t.trees.length / 3 > 50, 'drzewa z NMPT: ' + t.trees.length / 3);
+  assert.ok(calls.includes('GetCoverage DSM_PL-KRON86-NH'), 'NMPT: warstwa z GetCapabilities');
+  assert.ok(msgs.some((m) => /rzeźbę terenu.*1\/1/.test(m)) && msgs.some((m) => /las/.test(m)), msgs.join(' | '));
+  assert.ok(Math.abs((G.hAt(t, 300, 200) - G.hAt(t, 0, 0)) - (Z(556400, 188300) - Z(556100, 188100))) < 0.5, 'wysokość w środku góry');
+  // błąd usługi
+  globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => '<ServiceExceptionReport><ServiceException code="InvalidParameterValue">Coverage not found</ServiceException></ServiceExceptionReport>' });
+  await assert.rejects(G.gpGrids('nmt', 600000, 200000, 500, 500, 5), /Coverage not found/);
+  // miejsce -> obszar
+  const a = G.placeArea({ lat: 49.567, lon: 19.79, bb: [49.560, 49.575, 19.780, 19.800] });
+  assert.ok(a.w >= 2500 && a.w < 4000 && a.h >= 2500, JSON.stringify(a));
+  assert.throws(() => G.placeArea({ lat: 48.2, lon: 16.37 }), /poza Polską/);
+  const a2 = G.placeArea({ lat: 49.567, lon: 19.79 }); assert.equal(a2.w, 5000);
+  console.log('geoportal: OK', { kafelki: grids.length, maxBlad: +worst.toFixed(3), drzew: t.trees.length / 3 });
+}

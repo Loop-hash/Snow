@@ -63,6 +63,31 @@ def gh(route):
         FILES.pop(path, None); return route.fulfill(status=200, headers=hdr, body='{}')
 OSM_FAIL = [8]   # pierwsze 8 zapytań (obie rundy po 4 serwery) dostaje 429: podgląd ma pokazać błąd i przycisk ponowienia
 OSM_HOSTS = []
+# ---- udawany Geoportal (WCS, ASC) i wyszukiwarka ----
+def Zf(x, y):
+    u, v = x - X0, y - Y0
+    return 600 + v * 0.22 + 8 * np.sin(u / 50) - 22 * np.exp(-((u - 90) / 28) ** 2) - 18 * np.exp(-((u - 340) / 30) ** 2)
+GP_CALLS = []
+def geoportal(route):
+    from urllib.parse import urlparse, parse_qs
+    u = urlparse(route.request.url); q = {k.upper(): v[0] for k, v in parse_qs(u.query).items()}; surf = 'NMPT' in u.path
+    hdr = {'Access-Control-Allow-Origin': '*', 'Content-Type': 'text/plain'}
+    if q.get('REQUEST') == 'GetCapabilities':
+        GP_CALLS.append('caps'); return route.fulfill(status=200, headers=hdr, body='<WCS_Capabilities><CoverageOfferingBrief><name>%s</name></CoverageOfferingBrief></WCS_Capabilities>' % ('DSM_PL-EVRF2007-NH' if surf else 'DTM_PL-EVRF2007-NH'))
+    x0, y0, x1, y1 = map(float, q['BBOX'].split(',')); w, h = int(q['WIDTH']), int(q['HEIGHT']); cs = (x1 - x0) / w
+    GP_CALLS.append(('nmpt ' if surf else 'nmt ') + str(round(cs, 2)))
+    xs = x0 + (np.arange(w) + 0.5) * cs; ys = y1 - (np.arange(h) + 0.5) * cs; XX, YY = np.meshgrid(xs, ys); A = Zf(XX, YY)
+    if surf:
+        A = A + np.where(((np.abs(XX - X0 - 90) < 40) | (np.abs(XX - X0 - 340) < 40)) & ((np.round(XX / 7) + np.round(YY / 7)) % 2 == 0), 18, 0)
+    A = np.where((XX < X0 - 3000) | (YY > Y0 + 4000), -9999, A)   # kawałek bez danych, jak granica kraju
+    import io; b = io.StringIO(); b.write(f"ncols {w}\nnrows {h}\nxllcorner {x0}\nyllcorner {y0}\ncellsize {cs}\nNODATA_value -9999\n"); np.savetxt(b, A, fmt='%.2f')
+    route.fulfill(status=200, headers=hdr, body=b.getvalue())
+CEN = T.transform(X0 + NC / 2, Y0 + NR / 2); BB = [T.transform(X0, Y0), T.transform(X0 + NC, Y0 + NR)]
+def nominatim(route):
+    route.fulfill(status=200, headers={'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json'}, body=json.dumps([
+        {'name': 'Stok Testowy', 'display_name': 'Stok Testowy, Spytkowice, gmina Jordanów, małopolskie', 'lat': str(CEN[1]), 'lon': str(CEN[0]), 'type': 'winter_sports',
+         'boundingbox': [str(BB[0][1]), str(BB[1][1]), str(BB[0][0]), str(BB[1][0])]},
+        {'name': 'Spytkowice', 'display_name': 'Spytkowice, powiat nowotarski', 'lat': str(CEN[1] - 0.01), 'lon': str(CEN[0]), 'type': 'village'}]))
 def overpass(route):
     OSM_HOSTS.append(route.request.url.split('/')[2])
     if OSM_FAIL[0] > 0:
@@ -77,6 +102,7 @@ try:
         ctx = b.new_context(viewport={'width': 412, 'height': 880}, device_scale_factor=2)
         ctx.route('https://api.github.com/**', gh); ctx.route(re.compile(r'https://(overpass-api\.de|overpass\.kumi\.systems|maps\.mail\.ru|overpass\.private\.coffee)/'), overpass)
         ctx.route(re.compile(r'https://(fonts|cdn)\.'), lambda r: r.abort())
+        ctx.route('https://mapy.geoportal.gov.pl/**', geoportal); ctx.route('https://nominatim.openstreetmap.org/**', nominatim)
         app = ctx.new_page()
         app.on('console', lambda m: m.type == 'error' and errs.append('app: ' + m.text[:300])); app.on('pageerror', lambda e: errs.append('app PAGEERROR ' + str(e)[:400]))
         app.goto(f'http://localhost:{PORT}/index.html'); app.wait_for_timeout(800)
@@ -87,7 +113,7 @@ try:
         app.click('[data-act=gh-forget-no]'); app.click('[data-act=gh-cancel]'); print('GitHub nadal połączony:', app.locator('.kv b.ok').inner_text())
         # Mapa -> import
         app.click('.tabs button[data-view=map]'); app.wait_for_timeout(600); app.screenshot(path=OUT + '/a2_mapa_pusta.png')
-        app.click('[data-act=m-import]'); app.set_input_files('#mNmt', OUT + '/nmt.asc'); app.wait_for_timeout(200); app.set_input_files('#mNmpt', OUT + '/nmpt.asc'); app.wait_for_timeout(200)
+        app.click('[data-act=m-import]'); app.screenshot(path=OUT + '/a2b_nowa.png'); app.click('[data-act=m-src][data-src=files]'); app.set_input_files('#mNmt', OUT + '/nmt.asc'); app.wait_for_timeout(200); app.set_input_files('#mNmpt', OUT + '/nmpt.asc'); app.wait_for_timeout(200)
         app.fill('#mName', 'Spytkowice Test'); app.screenshot(path=OUT + '/a3_import.png')
         app.click('[data-act=m-imp-next]'); app.wait_for_selector('#mCrop', timeout=30000); app.wait_for_timeout(300)
         app.wait_for_function("document.getElementById('mOsmInfo') && !/Pobieram/.test(document.getElementById('mOsmInfo').textContent)", timeout=30000)
@@ -101,7 +127,15 @@ try:
         app.click('[data-act=m-imp-build]'); app.wait_for_selector('.mtn', timeout=60000); app.wait_for_timeout(2500)
         print('lista:', app.locator('.mtn').first.inner_text().replace('\n', ' | ')); app.screenshot(path=OUT + '/a5_lista.png')
         print('GitHub po imporcie:', sorted(FILES), COMMITS)
-        app.click('[data-act=m-3d]'); app.wait_for_timeout(5000); app.screenshot(path=OUT + '/a6_3d.png')
+        app.click('[data-act=m-import]'); app.fill('#mQ', 'Spytkowice wyciąg'); app.press('#mQ', 'Enter'); app.wait_for_selector('.prow', timeout=10000)
+        app.screenshot(path=OUT + '/g1_szukaj.png'); app.click('.prow >> nth=0')
+        app.wait_for_selector('#mCrop', timeout=30000); app.wait_for_function("!/Pobieram/.test(document.getElementById('mOsmInfo').textContent)", timeout=30000); app.wait_for_timeout(300)
+        print('geoportal podgląd:', GP_CALLS[:3], '|', app.locator('#mCropInfo').inner_text()); app.screenshot(path=OUT + '/g2_kadr.png')
+        app.click('[data-act=m-imp-build]'); app.wait_for_function("document.querySelectorAll('.mtn').length >= 2", timeout=90000); app.wait_for_timeout(1500)
+        print('geoportal zapytania:', sorted(set(GP_CALLS)), '| góry:', [x.replace('\n', ' | ') for x in app.locator('.mtn').all_inner_texts()])
+        app.screenshot(path=OUT + '/g3_lista.png')
+        app.click('[data-act=m-3d] >> nth=0'); app.wait_for_timeout(5000); app.screenshot(path=OUT + '/g4_3d.png'); app.click('[data-act=m-3d-close]')
+        app.click('[data-act=m-3d] >> nth=-1'); app.wait_for_timeout(5000); app.screenshot(path=OUT + '/a6_3d.png')
         app.click('[data-act=m-3d-close]')
         # edytor na PC
         ed = ctx.new_page(); ed.set_viewport_size({'width': 1400, 'height': 860})
@@ -118,6 +152,8 @@ try:
         ed.click('#imp'); ed.set_input_files('#fnmt', OUT + '/nmt.asc'); ed.set_input_files('#fnmpt', OUT + '/nmpt.asc'); ed.fill('#gname', 'Druga'); ed.click('#goasc')
         ed.wait_for_selector('#cropc', timeout=30000); ed.wait_for_function("!/Pobieram/.test(document.getElementById('cosm').textContent)", timeout=15000); ed.wait_for_timeout(300)
         print('edytor kadr:', ed.locator('#cosm').inner_text()); ed.screenshot(path=OUT + '/e4_kadr.png'); ed.click('[data-close]')
+        ed.click('#imp'); ed.fill('#gq', 'Spytkowice'); ed.click('#gfind'); ed.wait_for_selector('.btn.place', timeout=10000); ed.click('.btn.place >> nth=0')
+        ed.wait_for_selector('#cropc', timeout=30000); ed.wait_for_timeout(1500); print('edytor geoportal:', ed.locator('#cinfo').inner_text()); ed.screenshot(path=OUT + '/e5_gp.png'); ed.click('[data-close]')
         ed.click('#gory'); ed.wait_for_timeout(800); ed.screenshot(path=OUT + '/e3_gory.png')
         # apka pobiera zmiany
         app.click('[data-act=m-sync]'); app.wait_for_timeout(2500)
@@ -129,4 +165,5 @@ try:
         b.close()
 finally:
     srv.terminate()
-print('BŁĘDY:', len(errs)); [print(' ', e) for e in errs[:15]]
+    print('BŁĘDY:', len(errs)); [print(' ', e) for e in errs[:15]]
+    print('GP:', GP_CALLS[:12])

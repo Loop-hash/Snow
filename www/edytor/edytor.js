@@ -759,7 +759,13 @@ function importDialog() {
   ${P ? `<div class="opt"><b>Wyciągi, trasy, drogi i budynki z OpenStreetMap</b><p>Dodaje do góry ${esc(P.name)} to, co jest w OSM w tym obszarze. Już postawione obiekty nie zdublują się.</p>
     <div class="row"><button class="btn pri" id="osmgo"><i class="ti ti-download"></i>Pobierz z OpenStreetMap</button></div>
     <details><summary>Albo plik z overpass-turbo</summary><pre id="oq"></pre><div class="row"><button class="btn" id="copyq"><i class="ti ti-copy"></i>Kopiuj zapytanie</button><a class="btn" href="https://overpass-turbo.eu/" target="_blank" rel="noopener"><i class="ti ti-external-link"></i>overpass-turbo.eu</a></div><input type="file" id="fosm" accept=".geojson,.json"></details></div>` : ''}
-  <div class="opt"><b>Nowa góra z geoportalu</b><p>NMT to rzeźba terenu (wymagany), NMPT to pokrycie terenu, z niego powstaje las. Możesz dać po kilka arkuszy .asc naraz.</p>
+  <div class="opt"><b>Nowa góra z Geoportalu (automatycznie)</b><p>Wpisz stok, stację albo miejscowość. Rzeźba terenu i las pobiorą się same.</p>
+    <div class="row"><input type="search" id="gq" placeholder="np. Szczyrk Mountain Resort" style="flex:1"><button class="btn pri" id="gfind"><i class="ti ti-search"></i>Szukaj</button></div>
+    <div id="gplaces"></div>
+    <div class="f"><label for="gname2">Nazwa</label><input type="text" id="gname2" placeholder="np. Szczyrk SMR"></div>
+    <label class="chk"><input type="checkbox" id="gforest" checked> Las z NMPT</label>
+    <label class="chk"><input type="checkbox" id="gosm2" checked> Obiekty z OpenStreetMap (wyciągi, trasy, drogi, budynki)</label></div>
+  <div class="opt"><b>Nowa góra z plików .asc</b><p>NMT to rzeźba terenu (wymagany), NMPT to pokrycie terenu, z niego powstaje las. Możesz dać po kilka arkuszy .asc naraz.</p>
     <div class="f"><label for="fnmt">NMT .asc</label><input type="file" id="fnmt" multiple></div>
     <div class="f"><label for="fnmpt">NMPT .asc</label><input type="file" id="fnmpt" multiple></div>
     <div class="f"><label for="gname">Nazwa</label><input type="text" id="gname" placeholder="np. Szczyrk SMR"></div>
@@ -773,6 +779,19 @@ function importDialog() {
     $('osmgo').onclick = async () => { const b = $('osmgo'); b.disabled = true; b.textContent = 'Pobieram z OpenStreetMap…'; try { const d = await G.fetchOSM(P); closeModal(); toast(addOSM(d), 5000); } catch (e) { b.disabled = false; b.textContent = 'Spróbuj jeszcze raz'; toast('OpenStreetMap: ' + e.message, 5000); } };
     $('fosm').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { const n = addOSM(JSON.parse(await f.text())); closeModal(); toast(n, 5000); } catch (x) { toast('Nie wczytano: ' + x.message, 5000); } };
   }
+  const gfind = async () => {
+    const q = $('gq').value.trim(); if (!q) return; const b = $('gfind'); b.disabled = true;
+    try {
+      const L = await G.findPlace(q);
+      $('gplaces').innerHTML = L.length ? L.map((p, i) => `<button class="btn place" data-i="${i}"><b>${esc(p.name)}</b><small>${esc(p.label)}</small></button>`).join('') : '<p>Nic nie znalazłem.</p>';
+      $('gplaces').querySelectorAll('[data-i]').forEach((el) => { el.onclick = () => {
+        const p = L[+el.dataset.i]; let area; try { area = G.placeArea(p); } catch (x) { toast(x.message, 5000); return; }
+        gpOpen(area, $('gname2').value.trim() || p.name, $('gosm2').checked, $('gforest').checked, el);
+      }; });
+    } catch (x) { toast(x.message, 5000); }
+    b.disabled = false;
+  };
+  $('gfind').onclick = gfind; $('gq').onkeydown = (e) => { if (e.key === 'Enter') gfind(); };
   $('fpack').onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
     try { const pk = G.packFrom(JSON.parse(await f.text())); closeModal(); if (saveT) await saveGH(); await freeId(pk.teren); openMountain(pk.teren, pk.objects, { isNew: true }); toast('Wczytano ' + pk.teren.name + '.'); }
@@ -790,17 +809,26 @@ function importDialog() {
   };
 }
 $('imp').onclick = () => importDialog();
-function cropDialog(nmt, nmpt, name, osm) {
+const GP_HINT = ' Jeśli internet działa, to przeglądarka mogła zablokować Geoportal. Wtedy zaimportuj górę w apce na telefonie, tutaj pojawi się sama.';
+async function gpOpen(area, name, osm, forest, btn) {
+  const old = btn ? btn.innerHTML : ''; if (btn) { btn.disabled = true; btn.textContent = 'Pobieram podgląd z Geoportalu…'; }
+  try {
+    const grids = await G.gpPreview(area, (k, n) => { if (btn && n > 1) btn.textContent = `Pobieram podgląd z Geoportalu ${k}/${n}…`; });
+    cropDialog(grids, [], name, osm, { area, forest });
+  } catch (e) { toast('Geoportal: ' + e.message + (/połączenia/.test(e.message) ? GP_HINT : ''), 9000); if (btn) { btn.disabled = false; btn.innerHTML = old; } }
+}
+function cropDialog(nmt, nmpt, name, osm, gp) {
   const ov = G.overview(nmt, 640), { cw, ch, f } = ov, st = { R: { x: cw * 0.1, y: ch * 0.1, w: cw * 0.8, h: ch * 0.8 }, data: null, touched: false };
   modal(`<h2>Wybierz obszar</h2><p>Przeciągnij prostokąt wokół stoku, ramkę przesuwasz od środka. Im mniejszy obszar, tym dokładniejsza siatka.</p><canvas id="cropc" width="${cw}" height="${ch}"></canvas>
     <p class="mapkey"><span><i style="background:#f6c445"></i>główna</span><span><i style="background:#fff;outline:1px solid #555"></i>droga</span><span><i class="d" style="border-color:#a0763a"></i>polna</span><span><i style="background:#d81e3c"></i>wyciąg</span><span><i class="d" style="border-color:#3b82f6"></i>trasa</span></p>
     <p id="cosm">Pobieram drogi i wyciągi z OpenStreetMap…</p><p id="cinfo"></p>
-    <div class="row"><button class="btn" id="cfit" hidden><i class="ti ti-focus-2"></i>Dopasuj do stoku</button><button class="btn" id="cretry" hidden><i class="ti ti-refresh"></i>Pobierz mapę jeszcze raz</button><span class="sp"></span><button class="btn" data-close>Anuluj</button><button class="btn pri" id="cgo">Zbuduj górę</button></div>`);
-  const ui = G.cropUI($('cropc'), ov, st, (R) => { const wm = R.w * f, hm = R.h * f; $('cinfo').textContent = `${(wm / 1000).toFixed(2)} × ${(hm / 1000).toFixed(2)} km, siatka ${G.gridStep(wm, hm)} m, ${nmpt.length ? 'las z NMPT' : 'bez lasu (brak NMPT)'}`; });
+    <div class="row"><button class="btn" id="cfit" hidden><i class="ti ti-focus-2"></i>Dopasuj do stoku</button><button class="btn" id="cretry" hidden><i class="ti ti-refresh"></i>Pobierz mapę jeszcze raz</button>${gp ? '<button class="btn" id="cwide"><i class="ti ti-zoom-out"></i>Pokaż szerzej</button>' : ''}<span class="sp"></span><button class="btn" data-close>Anuluj</button><button class="btn pri" id="cgo">Zbuduj górę</button></div>`);
+  const ui = G.cropUI($('cropc'), ov, st, (R) => { const wm = R.w * f, hm = R.h * f; $('cinfo').textContent = `${(wm / 1000).toFixed(2)} × ${(hm / 1000).toFixed(2)} km, siatka ${G.gridStep(wm, hm)} m, ` + (gp ? `${gp.forest ? 'z lasem' : 'bez lasu'}, pobiorę ok. ${G.gpPlan(wm, hm, gp.forest).mb} MB` : nmpt.length ? 'las z NMPT' : 'bez lasu (brak NMPT)'); });
   let fit = null;
   const loadMap = () => {
     $('cosm').textContent = 'Pobieram drogi i wyciągi z OpenStreetMap…'; $('cretry').hidden = true;
-    G.fetchOSM(G.ovArea(ov), (n) => { if ($('cosm') && n > 1) $('cosm').textContent = `Pobieram drogi i wyciągi z OpenStreetMap… (próba ${n})`; }).then((d) => {
+    const A = G.ovArea(ov);
+    G.fetchOSM(A, (n) => { if ($('cosm') && n > 1) $('cosm').textContent = `Pobieram drogi i wyciągi z OpenStreetMap… (próba ${n})`; }, A.w * A.h > 6e6).then((d) => {
       if (!$('cropc')) return;
       st.data = d; fit = G.fitSlope(d, ov); if (fit && !st.touched) st.R = Object.assign({}, fit);
       $('cosm').textContent = fit ? 'Mapa z OpenStreetMap. Ramka objęła wyciągi i trasy.' : 'Mapa z OpenStreetMap (bez wyciągów w tym miejscu).';
@@ -811,17 +839,19 @@ function cropDialog(nmt, nmpt, name, osm) {
   $('cretry').onclick = loadMap;
   $('cfit').onclick = () => { if (fit) { st.R = Object.assign({}, fit); ui.draw(); } };
   const R = () => st.R;
+  if (gp) $('cwide').onclick = () => { const c = G.cropArea(ov, st.R); gpOpen(G.widerArea(gp.area, c.x0 + c.w / 2, c.y0 + c.h / 2), name, osm, gp.forest, $('cwide')); };
   $('cgo').onclick = () => {
     const btn = $('cgo'); btn.disabled = true; btn.textContent = 'Liczę teren i las…';
     setTimeout(async () => {
       try {
-        const r0 = R(), t = G.buildTerrain(nmt, nmpt, name, ov.minX + r0.x * f, ov.maxY - (r0.y + r0.h) * f, r0.w * f, r0.h * f);
+        const r0 = R(), t = gp ? await G.gpBuild(G.cropArea(ov, r0), name, gp.forest, (m) => { btn.textContent = m; })
+          : G.buildTerrain(nmt, nmpt, name, ov.minX + r0.x * f, ov.maxY - (r0.y + r0.h) * f, r0.w * f, r0.h * f);
         let objs = [], msg = '';
-        if (osm) { btn.textContent = 'Dodaję z OpenStreetMap…'; try { const r = G.osmToObjects(st.data || await G.fetchOSM(t), t, []); objs = r.objects; msg = ' ' + r.text; } catch (e) { msg = ' OpenStreetMap nie odpowiedział, spróbuj później w Importuj.'; } }
+        if (osm) { btn.textContent = 'Dodaję z OpenStreetMap…'; try { const r = G.osmToObjects(st.data && !st.data.light ? st.data : await G.fetchOSM(t), t, []); objs = r.objects; msg = ' ' + r.text; } catch (e) { msg = ' OpenStreetMap nie odpowiedział, spróbuj później w Importuj.'; } }
         if (saveT) await saveGH(); await freeId(t);
         closeModal(); openMountain(t, objs, { isNew: true });
         toast(`Gotowe: ${t.name}, ${G.ile(t.trees.length / 3, G.W.tree)}.${msg}`, 6000);
-      } catch (x) { toast('Błąd: ' + x.message, 5000); btn.disabled = false; btn.textContent = 'Zbuduj górę'; }
+      } catch (x) { toast('Błąd: ' + x.message + (gp && /połączenia/.test(x.message) ? GP_HINT : ''), 8000); btn.disabled = false; btn.textContent = 'Zbuduj górę'; }
     }, 30);
   };
 }

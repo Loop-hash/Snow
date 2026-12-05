@@ -63,11 +63,7 @@ export function createMapa({ toast, rerender, esc, log }) {
           : `<button class="btn lime" data-act="m-3d" data-id="${esc(r.id)}">Zobacz 3D</button><button class="btn" data-act="m-osm" data-id="${esc(r.id)}" ${M.osmBusy ? 'disabled' : ''}>${M.osmBusy === r.id ? 'Pobieram…' : 'Dodaj z OSM'}</button><button class="btn ghost" data-act="m-del" data-id="${esc(r.id)}">Usuń</button>`}</div></div></div>`;
     }).join('');
     h += '</section><button class="btn lime wide" data-act="m-import">Importuj górę</button>';
-    h += `<section class="card"><span class="h">Skąd wziąć pliki</span><ol class="steps">
-      <li>Na <b>mapy.geoportal.gov.pl</b> w „Danych do pobrania” włącz warstwę <b>NMT</b>.</li>
-      <li>Kliknij arkusz ze stokiem i pobierz plik <b>.asc</b> (siatka 1 m). Gdy stok leży na granicy, weź oba arkusze.</li>
-      <li>To samo dla <b>NMPT</b>, jeśli chcesz las.</li>
-      <li>Tutaj: Importuj górę, wybierz pliki i zaznacz obszar stoku.</li></ol>
+    h += `<section class="card"><span class="h">Skąd teren</span><p class="dim">Rzeźba terenu (NMT) i las (NMPT) pobierają się same z Geoportalu GUGiK: wpisz nazwę stoku albo miejscowości i zaznacz obszar. Pliki .asc możesz też wczytać ręcznie.</p>
       <p class="dim">Edytor na komputerze: <a href="${EDITOR_URL}" target="_blank" rel="noopener">${EDITOR_URL.replace('https://', '')}</a></p></section>`;
     return h;
   }
@@ -79,14 +75,26 @@ export function createMapa({ toast, rerender, esc, log }) {
       <canvas id="mCrop" class="crop" width="${I.ov.cw}" height="${I.ov.ch}"></canvas>
       <p class="mapkey"><span><i style="background:#f6c445"></i>główna</span><span><i style="background:#fff"></i>droga</span><span><i class="d" style="border-color:#a0763a"></i>polna</span><span><i style="background:#d81e3c"></i>wyciąg</span><span><i class="d" style="border-color:#3b82f6"></i>trasa</span></p>
       <p class="dim" id="mOsmInfo">${esc(osmInfo(I))}</p><p class="dim" id="mCropInfo"></p>
-      <div class="btns"><button class="btn lime" data-act="m-imp-build">Zbuduj górę</button><button class="btn" data-act="m-imp-fit" id="mFit" ${I.fit ? '' : 'hidden'}>Dopasuj do stoku</button><button class="btn" data-act="m-imp-osm" id="mOsmRetry" ${I.osmState === 'err' ? '' : 'hidden'}>Pobierz mapę jeszcze raz</button></div></section>`;
-    const fl = (a) => (a.length ? a.map((f) => esc(f.name)).join(', ') : 'nie wybrano');
-    return `<section class="card"><div class="row-between"><span class="h">Nowa góra</span><button class="btn ghost small" data-act="m-imp-cancel">Anuluj</button></div>
+      <div class="btns"><button class="btn lime" data-act="m-imp-build">Zbuduj górę</button><button class="btn" data-act="m-imp-fit" id="mFit" ${I.fit ? '' : 'hidden'}>Dopasuj do stoku</button><button class="btn" data-act="m-imp-osm" id="mOsmRetry" ${I.osmState === 'err' ? '' : 'hidden'}>Pobierz mapę jeszcze raz</button>${I.src === 'gp' ? '<button class="btn ghost" data-act="m-imp-wider">Pokaż szerzej</button>' : ''}</div></section>`;
+    const fl = (a) => (a.length ? a.map((f) => esc(f.name)).join(', ') : 'nie wybrano'), gp = I.src === 'gp';
+    const seg = `<div class="seg2"><button class="${gp ? 'on' : ''}" data-act="m-src" data-src="gp">Z Geoportalu</button><button class="${gp ? '' : 'on'}" data-act="m-src" data-src="files">Z plików .asc</button></div>`;
+    const common = `<label class="fld"><span>Nazwa</span><input type="text" id="mName" value="${esc(I.name)}" placeholder="np. Szczyrk SMR"></label>
+      ${gp ? `<label class="sw"><span><b>Las z NMPT</b><small>Drzewa z modelu pokrycia terenu. Więcej danych do pobrania.</small></span><input type="checkbox" id="mForest" ${I.forest ? 'checked' : ''}></label>` : ''}
+      <label class="sw"><span><b>Obiekty z OpenStreetMap</b><small>Wyciągi, trasy, drogi, budynki i nazwy miejsc dla wybranego obszaru.</small></span><input type="checkbox" id="mOsm" ${I.osm ? 'checked' : ''}></label>`;
+    const head = `<section class="card"><div class="row-between"><span class="h">Nowa góra</span><button class="btn ghost small" data-act="m-imp-cancel">Anuluj</button></div>${seg}`;
+    if (gp) {
+      const list = I.places == null ? '' : I.places.length ? `<div class="plist">${I.places.map((p, i) => `<button class="prow" data-act="m-pick" data-i="${i}"><b>${esc(p.name)}</b><small>${esc(p.label)}</small></button>`).join('')}</div>`
+        : '<p class="dim">Nic nie znalazłem. Spróbuj samą miejscowość albo nazwę stacji narciarskiej.</p>';
+      return `${head}
+      <p class="dim">Wpisz nazwę stoku, stacji albo miejscowości. Teren pobierze się sam z Geoportalu.</p>
+      <form id="mFind" class="findrow"><input type="search" id="mQ" value="${esc(I.q)}" placeholder="np. Spytkowice wyciąg" enterkeyhint="search" autocomplete="off"><button class="btn lime" type="submit" ${I.searching ? 'disabled' : ''}>${I.searching ? 'Szukam…' : 'Szukaj'}</button></form>
+      ${list}${common}</section>`;
+    }
+    return `${head}
       <p class="dim">Pliki .asc z geoportalu. Możesz wybrać kilka arkuszy naraz.</p>
       <label class="fpick"><span><b>NMT · rzeźba terenu</b><small>${fl(I.nmt)}</small></span><span class="btn">Wybierz</span><input type="file" id="mNmt" multiple></label>
       <label class="fpick"><span><b>NMPT · las (opcjonalnie)</b><small>${fl(I.nmpt)}</small></span><span class="btn">Wybierz</span><input type="file" id="mNmpt" multiple></label>
-      <label class="fld"><span>Nazwa</span><input type="text" id="mName" value="${esc(I.name)}" placeholder="np. Szczyrk SMR"></label>
-      <label class="sw"><span><b>Obiekty z OpenStreetMap</b><small>Wyciągi, trasy, drogi, budynki i nazwy miejsc dla wybranego obszaru.</small></span><input type="checkbox" id="mOsm" ${I.osm ? 'checked' : ''}></label>
+      ${common}
       <div class="btns"><button class="btn lime" data-act="m-imp-next" ${I.nmt.length ? '' : 'disabled'}>Dalej: wybierz obszar</button></div></section>`;
   }
   function afterRender() {
@@ -95,8 +103,27 @@ export function createMapa({ toast, rerender, esc, log }) {
     bind('mNmt', (e) => { I.nmt = [...e.target.files]; if (!I.name && I.nmt[0]) I.name = ''; rerender(); });
     bind('mNmpt', (e) => { I.nmpt = [...e.target.files]; rerender(); });
     bind('mOsm', (e) => { I.osm = e.target.checked; });
+    bind('mForest', (e) => { I.forest = e.target.checked; });
+    const q = document.getElementById('mQ'); if (q) q.addEventListener('input', (e) => { I.q = e.target.value; });
+    const fm = document.getElementById('mFind'); if (fm) fm.addEventListener('submit', (e) => { e.preventDefault(); find(); });
     const nm = document.getElementById('mName'); if (nm) nm.addEventListener('input', (e) => { I.name = e.target.value; });
     if (I.step === 'crop') drawCrop();
+  }
+  async function find() {
+    const I = M.imp; if (!I || !I.q.trim() || I.searching) return;
+    I.searching = true; rerender();
+    try { I.places = await G.findPlace(I.q.trim(), { ua: true }); } catch (e) { I.places = null; toast(e.message); }
+    I.searching = false; if (M.imp === I) rerender();
+  }
+  // podgląd z Geoportalu dla I.area, potem ten sam wybór obszaru co przy plikach
+  async function preview(I) {
+    try {
+      await busy('Pobieram podgląd terenu z Geoportalu…');
+      const grids = await G.gpPreview(I.area, (k, n) => { if (n > 1 && M.imp === I) { I.msg = `Pobieram podgląd terenu z Geoportalu ${k}/${n}…`; rerender(); } });
+      if (M.imp !== I) return;
+      I.grids = { nmt: grids, nmpt: [] }; I.ov = G.overview(grids, 640);
+      I.R = { x: I.ov.cw * 0.2, y: I.ov.ch * 0.2, w: I.ov.cw * 0.6, h: I.ov.ch * 0.6 }; I.touched = false; I.step = 'crop'; loadOverlay(I); rerender();
+    } catch (e) { if (M.imp !== I) return; I.step = I.ov ? 'crop' : 'files'; rerender(); toast('Geoportal: ' + e.message); if (log) log('Geoportal: ' + e.message); }
   }
   function osmInfo(I) {
     return I.osmState === 'ok' ? (I.fit ? 'Mapa z OpenStreetMap. Ramka objęła wyciągi i trasy, popraw ją w razie potrzeby.' : 'Mapa z OpenStreetMap (w tym miejscu nie ma wyciągów w OSM).')
@@ -112,13 +139,15 @@ export function createMapa({ toast, rerender, esc, log }) {
     const f = I.ov.f;
     I.ui = G.cropUI(cv, I.ov, I, (R) => {
       const wm = R.w * f, hm = R.h * f, info = document.getElementById('mCropInfo');
-      if (info) info.textContent = `${(wm / 1000).toFixed(2)} × ${(hm / 1000).toFixed(2)} km · siatka ${G.gridStep(wm, hm)} m · ${I.grids.nmpt.length ? 'las z NMPT' : 'bez lasu'}`;
+      if (info) info.textContent = I.src === 'gp' ? `${(wm / 1000).toFixed(2)} × ${(hm / 1000).toFixed(2)} km · siatka ${G.gridStep(wm, hm)} m · ${I.forest ? 'z lasem' : 'bez lasu'} · pobiorę ok. ${G.gpPlan(wm, hm, I.forest).mb} MB`
+        : `${(wm / 1000).toFixed(2)} × ${(hm / 1000).toFixed(2)} km · siatka ${G.gridStep(wm, hm)} m · ${I.grids.nmpt.length ? 'las z NMPT' : 'bez lasu'}`;
     });
   }
   // mapa OSM dla całego podglądu: punkty odniesienia przy wyborze obszaru, potem obiekty
   function loadOverlay(I) {
     I.osmState = 'loading'; I.osmTry = 1; I.data = null; I.fit = null; showOsmState(I);
-    G.fetchOSM(G.ovArea(I.ov), (n) => { if (M.imp !== I) return; I.osmTry = n; showOsmState(I); }).then((d) => {
+    const A = G.ovArea(I.ov), light = A.w * A.h > 6e6;
+    G.fetchOSM(A, (n) => { if (M.imp !== I) return; I.osmTry = n; showOsmState(I); }, light).then((d) => {
       if (M.imp !== I) return;
       I.data = d; I.osmState = 'ok'; I.fit = G.fitSlope(d, I.ov);
       if (I.fit && !I.touched) I.R = Object.assign({}, I.fit);
@@ -132,7 +161,10 @@ export function createMapa({ toast, rerender, esc, log }) {
 
   // ---------- akcje ----------
   async function act(a, el) {
-    if (a === 'm-import') { M.imp = { step: 'files', nmt: [], nmpt: [], name: '', osm: true }; rerender(); return true; }
+    if (a === 'm-import') { M.imp = { step: 'files', src: 'gp', q: '', places: null, nmt: [], nmpt: [], name: '', osm: true, forest: true }; rerender(); return true; }
+    if (a === 'm-src') { M.imp.src = el.dataset.src; rerender(); return true; }
+    if (a === 'm-pick') { const I = M.imp, p = I.places && I.places[+el.dataset.i]; if (!p) return true; if (!I.name.trim()) I.name = p.name; try { I.area = G.placeArea(p); } catch (e) { toast(e.message); return true; } preview(I); return true; }
+    if (a === 'm-imp-wider') { const I = M.imp, c = G.cropArea(I.ov, I.R); I.area = G.widerArea(I.area, c.x0 + c.w / 2, c.y0 + c.h / 2); preview(I); return true; }
     if (a === 'm-imp-cancel') { M.imp = null; rerender(); return true; }
     if (a === 'm-imp-next') {
       const I = M.imp; if (!I.nmt.length) return true;
@@ -147,11 +179,12 @@ export function createMapa({ toast, rerender, esc, log }) {
     if (a === 'm-imp-build') {
       const I = M.imp, { ov, R } = I, f = ov.f;
       try {
-        await busy('Liczę teren i las…');
-        const t = G.buildTerrain(I.grids.nmt, I.grids.nmpt, I.name.trim() || 'Nowa góra', ov.minX + R.x * f, ov.maxY - (R.y + R.h) * f, R.w * f, R.h * f);
+        let t;
+        if (I.src === 'gp') t = await G.gpBuild(G.cropArea(ov, R), I.name.trim() || 'Nowa góra', I.forest, (m) => { if (/^Las się nie/.test(m)) toast(m); else busy(m); });
+        else { await busy('Liczę teren i las…'); t = G.buildTerrain(I.grids.nmt, I.grids.nmpt, I.name.trim() || 'Nowa góra', ov.minX + R.x * f, ov.maxY - (R.y + R.h) * f, R.w * f, R.h * f); }
         const taken = new Set((await store.allMountains()).map((r) => r.id)); let id = t.id, k = 2; while (taken.has(id)) id = t.id + '-' + k++; t.id = id;
         let objs = [], msg = '';
-        if (I.osm) { await busy('Dodaję obiekty z OpenStreetMap…'); try { const r = G.osmToObjects(I.data || await G.fetchOSM(t), t, []); objs = r.objects; msg = ' ' + r.text; } catch (e) { msg = ' OpenStreetMap nie odpowiedział, później użyj Dodaj z OSM.'; } }
+        if (I.osm) { await busy('Dodaję obiekty z OpenStreetMap…'); try { const r = G.osmToObjects(I.data && !I.data.light ? I.data : await G.fetchOSM(t), t, []); objs = r.objects; msg = ' ' + r.text; } catch (e) { msg = ' OpenStreetMap nie odpowiedział, później użyj Dodaj z OSM.'; } }
         await busy('Zapisuję…');
         await store.putMountain(record(t, objs));
         store.setSetting('goryUsuniete', deleted().filter((x) => x !== t.id));

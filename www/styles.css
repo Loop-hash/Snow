@@ -178,3 +178,12 @@ a { color: var(--toe); }
 .btns.end { justify-content: flex-end; margin-top: 14px; }
 .danger { margin-top: 14px; padding: 12px 14px; border-radius: 14px; background: rgba(229, 72, 77, .12); border: 1px solid rgba(229, 72, 77, .35); }
 .danger p { margin: 0 0 10px; font-size: 14px; }
+
+.seg2 { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 14px; background: rgba(255,255,255,.05); margin: 10px 0 12px; }
+.seg2 button { border: 0; border-radius: 10px; padding: 10px 6px; font: inherit; font-weight: 700; font-size: 14px; color: var(--dim); background: none; }
+.seg2 button.on { background: var(--lime); color: #1B2208; }
+.findrow { display: flex; gap: 8px; margin: 10px 0; }
+.findrow input { flex: 1; min-width: 0; font: inherit; font-size: 16px; color: inherit; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.08); border-radius: 14px; padding: 12px 14px; }
+.plist { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 12px; }
+.prow { text-align: left; border: 1px solid rgba(255,255,255,.08); border-radius: 14px; padding: 10px 14px; background: rgba(255,255,255,.04); color: inherit; font: inherit; display: flex; flex-direction: column; gap: 2px; }
+.prow b { font-size: 15px; } .prow small { color: var(--dim); font-size: 12px; line-height: 1.3; }

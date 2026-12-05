@@ -75,7 +75,8 @@
       if (line.length !== 2 || !/^[a-zA-Z_]+$/.test(line[0]) || isNaN(+line[1])) break;
       H[line[0].toLowerCase()] = +line[1]; pos = nl + 1;
     }
-    const nc = H.ncols, nr = H.nrows, cs = H.cellsize;
+    const nc = H.ncols, nr = H.nrows, sq = H.dx && H.dy && Math.abs(H.dx - H.dy) < 1e-6 * H.dx, cs = H.cellsize || (sq ? H.dx : 0);
+    if (!H.cellsize && H.dx && !sq) throw new Error((name || 'plik') + ': komórki siatki nie są kwadratowe');
     if (!nc || !nr || !cs) throw new Error((name || 'plik') + ': to nie wygląda na plik ASC (brak nagłówka)');
     const nd = 'nodata_value' in H ? H.nodata_value : -9999, data = new Float32Array(nc * nr);
     let i = 0, num = 0, sign = 1, frac = 0, scale = 0.1, inNum = false, dot = false, ex = false, exp = 0, es = 1;
@@ -167,9 +168,10 @@
   const HW = { motorway: 'glowna', trunk: 'glowna', primary: 'glowna', secondary: 'glowna', tertiary: 'glowna', unclassified: 'lokalna', residential: 'lokalna', living_street: 'lokalna', road: 'lokalna', service: 'dojazd', track: 'polna' };
   const roadKind = (hw) => HW[String(hw || '').replace(/_link$/, '')] || null;
   // t: góra albo dowolny prostokąt { x0, y0, w, h } w PUWG 1992
-  function overpassQuery(t) {
+  // light: bez budynków (na duży podgląd, w mieście budynków są tysiące)
+  function overpassQuery(t, light) {
     const b = bboxWGS(t, 50), bb = `${b.s.toFixed(5)},${b.w.toFixed(5)},${b.n.toFixed(5)},${b.e.toFixed(5)}`;
-    return `[out:json][timeout:45];\n(\n  way["aerialway"](${bb});\n  way["piste:type"="downhill"](${bb});\n  way["building"](${bb});\n  way["highway"~"^(${Object.keys(HW).join('|')})(_link)?$"](${bb});\n  node["place"~"^(town|village|hamlet|suburb|neighbourhood|locality)$"](${bb});\n  node["natural"="peak"](${bb});\n);\nout geom;`;
+    return `[out:json][timeout:45];\n(\n  way["aerialway"](${bb});\n  way["piste:type"="downhill"](${bb});\n${light ? '' : `  way["building"](${bb});\n`}  way["highway"~"^(${Object.keys(HW).join('|')})(_link)?$"](${bb});\n  node["place"~"^(town|village|hamlet|suburb|neighbourhood|locality)$"](${bb});\n  node["natural"="peak"](${bb});\n);\nout geom;`;
   }
   // prostokąt podglądu z overview() w postaci, jaką rozumie overpassQuery
   const ovArea = (ov) => ({ x0: ov.minX, y0: ov.maxY - ov.ch * ov.f, w: ov.cw * ov.f, h: ov.ch * ov.f });
@@ -177,8 +179,8 @@
   const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter',
     'https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  async function fetchOSM(t, onTry) {
-    const body = 'data=' + encodeURIComponent(overpassQuery(t)); let last = null, n = 0;
+  async function fetchOSM(t, onTry, light) {
+    const body = 'data=' + encodeURIComponent(overpassQuery(t, light)); let last = null, n = 0;
     for (let round = 0; round < 2; round++) {
       if (round) await sleep(5000);
       for (const url of OVERPASS) {
@@ -189,7 +191,7 @@
           if (!r.ok) { last = new Error(`serwer OSM odpowiedział ${r.status}${r.status === 429 || r.status === 504 ? ' (przeciążony)' : ''}`); continue; }
           const d = await r.json();
           if (d && d.remark && /error/i.test(d.remark)) { last = new Error('serwer OSM przerwał zapytanie'); continue; }
-          if (d && Array.isArray(d.elements)) return d;
+          if (d && Array.isArray(d.elements)) { if (light) d.light = true; return d; }
           last = new Error('dziwna odpowiedź serwera OSM');
         } catch (e) { last = new Error(e && e.name === 'AbortError' ? 'serwer OSM nie odpowiedział w minutę' : 'brak połączenia z serwerem OSM'); }
         finally { if (tm) clearTimeout(tm); }
@@ -331,6 +333,126 @@
     }
     g.restore();
   }
+  // ---------- Geoportal (GUGiK): NMT i NMPT prosto z usługi WCS, w formacie ASC ----------
+  const GP = {
+    nmt: { url: 'https://mapy.geoportal.gov.pl/wss/service/PZGIK/NMT/GRID1/WCS/DigitalTerrainModel', cov: ['DTM_PL-EVRF2007-NH', 'DTM_PL-KRON86-NH'], re: /^DTM/i },
+    nmpt: { url: 'https://mapy.geoportal.gov.pl/wss/service/PZGIK/NMPT/GRID1/WCS/DigitalSurfaceModel', cov: ['DSM_PL-EVRF2007-NH', 'DSM_PL-KRON86-NH'], re: /^DSM/i },
+  };
+  const gpCov = {}, gpList = {};
+  async function fetchRetry(url, tries = 3) {
+    let last;
+    for (let k = 0; k < tries; k++) {
+      if (k) await sleep(k * 2500);
+      const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null, tm = ctl && setTimeout(() => ctl.abort(), 120000);
+      try {
+        const r = await fetch(url, { signal: ctl ? ctl.signal : undefined });
+        if (r.ok) return await r.text();
+        last = new Error(`Geoportal odpowiedział ${r.status}`); if (r.status < 500 && r.status !== 429) break;
+      } catch (e) { last = new Error(e && e.name === 'AbortError' ? 'Geoportal nie odpowiedział w 2 minuty' : 'brak połączenia z Geoportalem'); last.net = true; }
+      finally { if (tm) clearTimeout(tm); }
+    }
+    throw last;
+  }
+  async function gpCoverages(kind) {
+    if (gpCov[kind]) return [gpCov[kind]].concat(GP[kind].cov.filter((c) => c !== gpCov[kind]));
+    if (!gpList[kind]) {
+      gpList[kind] = GP[kind].cov;
+      try {
+        const x = await fetchRetry(GP[kind].url + '?SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCapabilities', 1);
+        const names = [...x.matchAll(/<(?:\w+:)?name>\s*([^<\s]+)\s*<\/(?:\w+:)?name>/gi)].map((m) => m[1]).filter((n) => GP[kind].re.test(n) && !/tiff/i.test(n));
+        if (names.length) gpList[kind] = GP[kind].cov.filter((c) => names.includes(c)).concat(names.filter((n) => !GP[kind].cov.includes(n)));
+      } catch (e) { /* zostają nazwy domyślne */ }
+    }
+    return gpList[kind];
+  }
+  async function gpTile(kind, x0, y0, x1, y1, res) {
+    const w = Math.round((x1 - x0) / res), h = Math.round((y1 - y0) / res); let last = null;
+    for (const cov of await gpCoverages(kind)) {
+      const url = `${GP[kind].url}?SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&FORMAT=image/x-aaigrid&COVERAGE=${encodeURIComponent(cov)}&BBOX=${x0},${y0},${x1},${y1}&CRS=EPSG:2180&RESPONSE_CRS=EPSG:2180&WIDTH=${w}&HEIGHT=${h}`;
+      let txt;
+      try { txt = await fetchRetry(url); } catch (e) { if (e.net) throw e; last = e; continue; }
+      if (!/^\s*ncols/i.test(txt)) { const m = /<ServiceException[^>]*>([\s\S]*?)<\/ServiceException>/i.exec(txt); last = new Error('Geoportal: ' + (m ? m[1].replace(/<[^>]+>/g, '').trim().slice(0, 160) : 'nieoczekiwana odpowiedź')); continue; }
+      const g = parseAsc(txt, kind + ' ' + cov); let nan = 0; for (let k = 0; k < g.data.length; k++) if (isNaN(g.data[k])) nan++;
+      if (nan === g.data.length) { last = new Error('Geoportal nie ma danych dla tego miejsca'); last.empty = true; continue; }
+      gpCov[kind] = cov; return g;
+    }
+    throw last || new Error('Geoportal nie odpowiedział');
+  }
+  // prostokąt [X0, X0+W] × [Y0, Y0+H] w kafelkach po ≤ 1000 px, z zakładką, żeby między kafelkami nie było dziury
+  async function gpGrids(kind, X0, Y0, W, H, res, onProg) {
+    const T = 1000 * res, nx = Math.max(1, Math.ceil(W / T)), ny = Math.max(1, Math.ceil(H / T)), jobs = [], out = [];
+    const lo = (v) => Math.floor(v / res) * res, hi = (v) => Math.ceil(v / res) * res;
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      jobs.push([lo(X0 + i * T - 2 * res), lo(Y0 + j * T - 2 * res), hi(Math.min(X0 + W, X0 + (i + 1) * T) + 2 * res), hi(Math.min(Y0 + H, Y0 + (j + 1) * T) + 2 * res)]);
+    }
+    const total = jobs.length; let done = 0, empty = 0; if (onProg) onProg(1, total);
+    const worker = async () => {
+      while (jobs.length) {
+        const b = jobs.shift();
+        try { out.push(await gpTile(kind, b[0], b[1], b[2], b[3], res)); } catch (e) { if (!e.empty) throw e; empty++; }
+        done++; if (onProg && done < total) onProg(done + 1, total);
+      }
+    };
+    await Promise.all([worker(), worker()]);
+    if (!out.length) throw new Error('Geoportal nie ma danych dla tego miejsca');
+    return out;
+  }
+  // jak gęsto pobierać: NMT w oczku siatki góry, NMPT (las) gęściej, ale z umiarem; bajty to zgrubny szacunek tekstu ASC
+  function gpPlan(W, H, forest) {
+    const st = gridStep(W, H), km2 = (W * H) / 1e6, rN = Math.max(1, st), rP = km2 <= 2.5 ? 1 : km2 <= 9 ? 2 : 3;
+    const cells = (r) => (W / r + 5) * (H / r + 5), bytes = 7.5 * (cells(rN) + (forest ? cells(rP) : 0));
+    return { st, rN, rP, forest: !!forest, bytes, mb: Math.max(1, Math.round(bytes / 1048576)) };
+  }
+  // podgląd do wyboru obszaru: rzadka siatka NMT na całym obszarze
+  async function gpPreview(a, onProg) {
+    const res = Math.max(5, Math.ceil(Math.max(a.w, a.h) / 500));
+    return gpGrids('nmt', a.x0, a.y0, a.w, a.h, res, onProg);
+  }
+  // wyszukiwarka miejsc (Nominatim, zapasowo Photon), tylko Polska, bo Geoportal ma tylko Polskę
+  async function findPlace(q, opts = {}) {
+    const hd = opts.ua ? { 'User-Agent': 'Snow/0.1 (+https://github.com/Loop-hash/Snow)' } : {};
+    try {
+      const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=pl&accept-language=pl&limit=8&q=' + encodeURIComponent(q), { headers: hd });
+      if (r.ok) {
+        const a = await r.json();
+        if (Array.isArray(a)) return a.map((p) => ({ name: p.name || String(p.display_name).split(',')[0], label: p.display_name, lat: +p.lat, lon: +p.lon, type: p.type, bb: p.boundingbox ? p.boundingbox.map(Number) : null }));
+      }
+    } catch (e) { /* zapasowo Photon */ }
+    const r = await fetch('https://photon.komoot.io/api/?limit=8&bbox=14.1,49.0,24.2,54.9&q=' + encodeURIComponent(q));
+    if (!r.ok) throw new Error('wyszukiwarka miejsc nie odpowiada');
+    const d = await r.json();
+    return (d.features || []).map((f) => { const p = f.properties || {}, c = f.geometry.coordinates, e = p.extent;
+      return { name: p.name || q, label: [p.name, p.city, p.county, p.state].filter(Boolean).join(', '), lat: c[1], lon: c[0], type: p.osm_value, bb: e ? [e[3], e[1], e[0], e[2]] : null }; });
+  }
+  // obszar podglądu dla znalezionego miejsca: jego granice z zapasem, albo kwadrat wokół punktu
+  function placeArea(p, size = 5000) {
+    const [cx, cy] = GEO.fwd(p.lon, p.lat);
+    if (cx < 140000 || cx > 900000 || cy < 100000 || cy > 800000) throw new Error('to miejsce jest poza Polską, a Geoportal ma tylko Polskę');
+    let w = size, h = size, x = cx, y = cy;
+    if (p.bb) {
+      const c = [[p.bb[2], p.bb[0]], [p.bb[3], p.bb[0]], [p.bb[2], p.bb[1]], [p.bb[3], p.bb[1]]].map(([lo, la]) => GEO.fwd(lo, la));
+      const bw = Math.max(...c.map((v) => v[0])) - Math.min(...c.map((v) => v[0])), bh = Math.max(...c.map((v) => v[1])) - Math.min(...c.map((v) => v[1]));
+      if (Math.max(bw, bh) > 500 && Math.max(bw, bh) < 9000) { w = Math.max(2500, bw + 1000); h = Math.max(2500, bh + 1000); x = (Math.max(...c.map((v) => v[0])) + Math.min(...c.map((v) => v[0]))) / 2; y = (Math.max(...c.map((v) => v[1])) + Math.min(...c.map((v) => v[1]))) / 2; }
+    }
+    return { x0: Math.round(x - w / 2), y0: Math.round(y - h / 2), w: Math.round(w), h: Math.round(h) };
+  }
+  // szerszy podgląd wokół punktu (x, y): × 1.7, najwyżej 12 km
+  const widerArea = (a, x, y) => { const w = Math.min(12000, a.w * 1.7), h = Math.min(12000, a.h * 1.7); return { x0: Math.round(x - w / 2), y0: Math.round(y - h / 2), w: Math.round(w), h: Math.round(h) }; };
+  // prostokąt ramki (piksele podglądu) -> metry PUWG
+  const cropArea = (ov, R) => ({ x0: ov.minX + R.x * ov.f, y0: ov.maxY - (R.y + R.h) * ov.f, w: R.w * ov.f, h: R.h * ov.f });
+  // pobierz teren dla ramki i zbuduj górę
+  async function gpBuild(a, name, forest, onMsg) {
+    const P = gpPlan(a.w, a.h, forest), say = (m) => { if (onMsg) onMsg(m); };
+    const nmt = await gpGrids('nmt', a.x0, a.y0, a.w, a.h, P.rN, (k, n) => say(`Pobieram rzeźbę terenu z Geoportalu ${k}/${n}…`));
+    let nmpt = [];
+    if (forest) {
+      try { nmpt = await gpGrids('nmpt', a.x0, a.y0, a.w, a.h, P.rP, (k, n) => say(`Pobieram las (NMPT) ${k}/${n}…`)); }
+      catch (e) { say('Las się nie pobrał: ' + e.message); nmpt = []; }
+    }
+    say('Liczę teren i las…'); await sleep(30);
+    return buildTerrain(nmt, nmpt, name, a.x0, a.y0, a.w, a.h);
+  }
+
   // wybór obszaru na podglądzie: przeciągnięcie poza ramką rysuje nową, wewnątrz ją przesuwa.
   // st = { R, data (OSM), touched }; draw() rysuje od nowa (np. gdy dojdą dane z OSM)
   function cropUI(cv, ov, st, onDraw) {
@@ -425,6 +547,6 @@
   const objectsDoc = (t, objects, updatedAt, by) => ({ v: 1, id: t.id, name: t.name, objects, updatedAt: updatedAt || Date.now(), by: by || 'snow' });
 
   const api = { clamp, ile, W, slug, uid, b64ToBuf, bufToB64, utf8ToB64, b64ToUtf8, GEO, hAt, finish, terenToJSON, terenFrom, packJSON, packFrom,
-    parseAsc, sampler, extent, overview, gridStep, buildTerrain, LIFT, ROAD, roadKind, bboxWGS, overpassQuery, ovArea, fetchOSM, projOSM, clipRuns, joinLines, osmToObjects, freshOSM, drawOSM, fitSlope, cropUI, GitHub, objectsDoc };
+    parseAsc, sampler, extent, overview, gridStep, buildTerrain, LIFT, ROAD, roadKind, bboxWGS, overpassQuery, ovArea, fetchOSM, projOSM, clipRuns, joinLines, osmToObjects, freshOSM, drawOSM, fitSlope, cropUI, gpGrids, gpPlan, gpPreview, gpBuild, findPlace, placeArea, widerArea, cropArea, GitHub, objectsDoc };
   (typeof window !== 'undefined' ? window : globalThis).SnowGory = api;
 })();
