@@ -40,7 +40,7 @@ from tracker import Tracker
 from detect import Detector
 from skate import Skate
 
-VERSION = "0.8"
+VERSION = "0.8.1"
 AUTO_MIN = getattr(C, "AUTO_SLEEP_MIN", 30)   # config.py nie przychodzi z apki, więc nowe ustawienia mają domyślne
 DATA = "data"
 EVENTS = DATA + "/events.jsonl"
@@ -277,8 +277,9 @@ class Snow:
 
     def calibrate_flat(self):
         """Krok 1/2: deska płasko. Zwraca True, gdy się udało."""
-        if self.det.run is not None or self.raw_f:
-            self.say("Nie kalibruję w trakcie zjazdu ani nagrywania raw")
+        self.end_all(time.ticks_ms())      # "zjazd" przy kalibracji to kręcenie Snowem w ręce
+        if self.raw_f:
+            self.say("Nie kalibruję w trakcie nagrywania raw")
             return False
         self.say("Kalibracja 1/2: deska płasko, nie ruszaj 5 s...")
         time.sleep_ms(2000)
@@ -305,8 +306,9 @@ class Snow:
         """Krok 2/2: przód deski podniesiony. Pion przechyla się wtedy w stronę nosa,
         więc rzut pionu na płaszczyznę deski pokazuje, gdzie jest nos - niezależnie od tego,
         jak Snow jest przyklejony."""
-        if self.det.run is not None or self.raw_f:
-            self.say("Nie kalibruję w trakcie zjazdu ani nagrywania raw")
+        self.end_all(time.ticks_ms())
+        if self.raw_f:
+            self.say("Nie kalibruję w trakcie nagrywania raw")
             return
         self.say("Kalibracja 2/2: podnieś przód deski (przednia noga) i trzymaj 5 s...")
         time.sleep_ms(2000)
