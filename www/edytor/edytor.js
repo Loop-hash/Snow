@@ -699,6 +699,24 @@ async function freeId(t) {   // nowa góra nie może nadpisać innej o tej samej
   while (ids.has(id)) id = t.id + '-' + k++;
   t.id = id;
 }
+function appRuns(t) {   // podgląd w apce: zjazdy i GPS z pamięci telefonu, tylko te na tej górze
+  return new Promise((res) => {
+    const r = indexedDB.open('snow');
+    r.onerror = () => res([]);
+    r.onsuccess = () => {
+      const d = r.result; if (!d.objectStoreNames.contains('reports') || !d.objectStoreNames.contains('gps')) { res([]); return; }
+      const q = d.transaction('reports').objectStore('reports').getAll();
+      q.onerror = () => res([]);
+      q.onsuccess = () => {
+        const runs = (q.result || []).filter((x) => x.t === 'run' && x.tsr); if (!runs.length) { res([]); return; }
+        const t0 = Math.min(...runs.map((x) => x.tsr)) - 5000, t1 = Math.max(...runs.map((x) => x.tsr + (x.dur || 0) * 1000)) + 5000;
+        const g = d.transaction('gps').objectStore('gps').getAll(IDBKeyRange.bound(t0, t1));
+        g.onerror = () => res([]);
+        g.onsuccess = () => { try { res(G.runsOnMountain(t, runs, g.result || [])); } catch (e) { res([]); } };
+      };
+    };
+  });
+}
 function appDB(id) {   // podgląd w apce: góra z pamięci apki (ta sama strona)
   return new Promise((res, rej) => {
     const r = indexedDB.open('snow');
@@ -883,7 +901,8 @@ async function boot() {
     if (VIEW) {
       document.body.classList.add('viewonly'); if (EMBED) document.body.classList.add('embed');
       const rec = await appDB(VIEW); if (!rec) throw new Error('nie ma tej góry w pamięci apki');
-      openMountain(G.terenFrom(rec.teren), rec.objects || [], { runs: rec.runs || [] }); return;
+      const t = G.terenFrom(rec.teren);
+      openMountain(t, rec.objects || [], { runs: await appRuns(t) }); return;
     }
     setGH(ghCfg());
     if (!gh) { $('load').textContent = 'Połącz GitHuba albo zaimportuj górę.'; ghDialog(true); return; }

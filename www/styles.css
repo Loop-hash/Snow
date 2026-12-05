@@ -190,3 +190,9 @@ a { color: var(--toe); }
 .prow.alt { background: none; border-style: dashed; }
 .seg2.mini { margin: 0; padding: 3px; grid-template-columns: auto auto; }
 .seg2.mini button { padding: 6px 10px; font-size: 13px; }
+.armrow { margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.06); }
+.armrow .h2 { display: block; font-weight: 700; font-size: 14px; margin-bottom: 8px; }
+.seg2.tri { grid-template-columns: 1fr 1fr 1fr; margin: 0 0 8px; }
+.seg2.tri button { font-size: 12.5px; padding: 9px 4px; }
+.findrow input[type=number] { flex: 0 0 76px; }
+.findrow .dim { flex: 1; font-size: 12px; align-self: center; }

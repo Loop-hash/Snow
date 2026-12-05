@@ -5,7 +5,8 @@ zjazd ześlizgami zakończony wywrotką.
 Scenariusz S: sen i budzenie z apki (sleep, pobudki co 20 s, zzz, wake, samouśpienie).
 Scenariusz F: firmware z apki przez Bluetooth (udane wgranie, potem zepsute i powrót do starego).
 Scenariusz C: Snow przyklejony krzywo i do góry nogami; kalibracja 2-krokowa ma znaleźć nos i palce.
-Użycie: python run_sim.py <A|B|S|F|C> <katalog_wyj>"""
+Scenariusz J: Snow na wiązaniu (27 cm od środka), dwa skoki 360; drugi już z poprawką "arm 27".
+Użycie: python run_sim.py <A|B|S|F|C|J> <katalog_wyj>"""
 import sys, os, io, math, random, struct, types, time, traceback, shutil, json
 
 SCEN = sys.argv[1]
@@ -22,6 +23,7 @@ CFG = dict(
     S=dict(rollback=True, swap=False, odr=104.0),
     F=dict(rollback=True, swap=False, odr=104.0),
     C=dict(rollback=True, swap=False, odr=104.0),
+    J=dict(rollback=True, swap=False, odr=104.0),
 )[SCEN]
 END = 226.0 if SCEN in "AB" else 1000.0
 
@@ -67,6 +69,14 @@ def motion(t):
     """(phi [°], phi' [°/s], obrót wokół pionu [°/s], siła właściwa [g] lub None, szum akcel [g], szum żyro)"""
     if SCEN in "SF":
         return 0, 0, 0, None, 0.003, 0.15                  # leży na biurku
+    if SCEN == "J":
+        for t0 in (20.0, 40.0):
+            if t0 <= t < t0 + 0.9:                         # w powietrzu, obrót 400°/s wokół pionu
+                w = math.radians(400)
+                return 0, 0, 400, (-w * w * 0.27 / 9.81, 0.0, 0.0), 0.03, 0.5   # siła odśrodkowa przy wiązaniu
+            if t0 + 0.9 <= t < t0 + 0.95:                  # lądowanie
+                return 0, 0, 0, (0.0, 0.0, 4.0), 0.2, 2.0
+        return 0, 0, 0, None, 0.003, 0.15
     if SCEN == "C":
         if 14 <= t < 22:                                   # przód deski podniesiony o 30° (krok 2/2)
             th = math.radians(30)
@@ -379,6 +389,21 @@ if SCEN in "AB":
         import main  # noqa (uruchamia run())
     finally:
         sys.stdout = real_stdout
+elif SCEN == "J":
+    events += [(3.0, connect(185)), (3.5, write("time 1764590000000")), (30.0, write("arm 27"))]
+    END = 50.0
+    try:
+        import main  # noqa
+    finally:
+        sys.stdout = real_stdout
+    L = [(t, json.loads(l)) for t, l in PHONE]
+    jumps = [(round(t, 1), d.get("spin"), d.get("air")) for t, d in L if d.get("t") == "jump"]
+    arm = [d for _, d in L if d.get("t") == "arm"]
+    print("skoki (czas, obrót, lot):", jumps, "| arm:", arm)
+    ok = (not any(t < 30 for t, _, _ in jumps) and len([j for j in jumps if j[0] > 40]) == 1
+          and abs(abs([j for j in jumps if j[0] > 40][0][1]) - 360) < 25 and arm and arm[0]["cm"] == 27)
+    print("WIĄZANIE:", "OK" if ok else "BŁĄD")
+    sys.exit(0 if ok else 1)
 elif SCEN == "C":
     events += [(3.0, connect(185)), (3.5, write("time 1764590000000")), (4.0, write("cal")),
                (15.0, write("cal nose")), (60.0, write("stance goofy")), (61.0, write("status"))]

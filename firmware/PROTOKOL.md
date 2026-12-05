@@ -38,7 +38,7 @@ Czas: `ms` to zegar Snowa (milisekundy od włączenia). Gdy apka wyśle `time <m
 Apka pamięta ostatni odebrany numer `i` i po połączeniu wysyła `sync <ten numer>`. Snow dosyła wtedy wszystko nowsze i kończy komunikatem `sync_end`.
 
 ## Komendy
-`hello`, `status`, `start`, `stop`, `cal`, `raw <min>`, `raw off`, `time <ms>`, `sync <nr>`, `files`, `del raw`, `del events`, `cal nose`, `stance regular|goofy`, `sleep` (albo `zzz`), `wake`, `fw ...`, `help`
+`hello`, `status`, `start`, `stop`, `cal`, `raw <min>`, `raw off`, `time <ms>`, `sync <nr>`, `files`, `del raw`, `del events`, `cal nose`, `stance regular|goofy`, `arm <cm>`, `sleep` (albo `zzz`), `wake`, `fw ...`, `help`
 
 ## Sen (sleep.py)
 Głęboki sen bez włącznika. ESP32 we śnie nie słyszy Bluetootha, więc śpiący Snow budzi się na ~2,5 s
@@ -64,3 +64,9 @@ Snow może być przyklejony w dowolnej pozycji. `cal` (deska płasko) zapamiętu
 Odpowiedzi `{"t":"cal","step":"flat|nose","ok":...,"deg":...}`. `stance regular|goofy` mówi, która noga
 jest z przodu, czyli która strona przechyłu to palce (`{"t":"stance",...}`). Wszystko w snow_cal.json;
 `NOSE_AXIS` i `EDGE_SIGN` z config.py działają tylko zapasowo (bez kroku 2). `hello` i `status` mają `stance` i `nose`.
+
+## Snow poza środkiem deski (0.7)
+`arm <cm>`: odległość Snowa od środka deski wzdłuż nosa (+ nos, − tył), np. 25 dla przedniego wiązania.
+W obrocie Snow czuje wtedy siłę odśrodkową ω×(ω×r), przy 360°/s i 25 cm około 1 g, przez co lot ze spinem
+nie wyglądałby na lot. Tracker odejmuje ją od akcelerometru (część z przyspieszenia kątowego pomija).
+Odpowiedź `{"t":"arm","cm":...}`; `hello` i `status` mają `arm`.

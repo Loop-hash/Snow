@@ -512,6 +512,30 @@
     const t2 = buildTerrain(ref, nmpt, t.name, t.x0, t.y0, t.w, t.h, P.rP);
     return Object.assign({}, t, { trees: t2.trees, ts: t2.ts, th: t2.th });
   }
+  // zjazdy z telefonu na górze: punkty GPS w czasie zjazdu, przeliczone na metry góry.
+  // Zwraca [{ key, tsr, pts: [[x, y, sekunda, km/h], ...] }] tylko dla zjazdów, które są na tej górze.
+  function runsOnMountain(t, reports, gps) {
+    const runs = (reports || []).filter((r) => r.t === 'run' && r.tsr).sort((a, b) => a.tsr - b.tsr);
+    const pts = (gps || []).filter((p) => p && p.lat != null && p.lon != null).sort((a, b) => a.t - b.t), out = [];
+    for (const r of runs) {
+      const t0 = r.tsr - 2000, t1 = r.tsr + (r.dur || 0) * 1000 + 2000, P = [];
+      for (const p of pts) {
+        if (p.t < t0) continue; if (p.t > t1) break;
+        const xy = GEO.fwd(p.lon, p.lat), x = xy[0] - t.x0, y = xy[1] - t.y0;
+        if (x < 0 || y < 0 || x > t.w || y > t.h) continue;
+        const q = P[P.length - 1]; if (q && Math.hypot(x - q[0], y - q[1]) < 1.5) continue;
+        P.push([x, y, (p.t - r.tsr) / 1000, p.spd != null ? p.spd * 3.6 : null]);
+      }
+      if (P.length < 3) continue;
+      for (let i = 0; i < P.length; i++) {   // brak prędkości z GPS: liczymy z drogi i czasu
+        if (P[i][3] != null) continue;
+        const a = P[Math.max(0, i - 1)], b = P[Math.min(P.length - 1, i + 1)], dt = b[2] - a[2];
+        P[i][3] = dt > 0 ? Math.hypot(b[0] - a[0], b[1] - a[1]) / dt * 3.6 : 0;
+      }
+      out.push({ key: r.key, tsr: r.tsr, pts: P });
+    }
+    return out;
+  }
   // ośrodki narciarskie w okolicy punktu: nazwane obszary narciarskie z OSM i skupiska wyciągów, które do żadnego nie należą
   async function findResorts(lat, lon, R = 8000) {
     const q = `[out:json][timeout:25];\n(\n  way["landuse"="winter_sports"](around:${R},${lat},${lon});\n  relation["landuse"="winter_sports"](around:${R},${lat},${lon});\n  relation["site"="piste"](around:${R},${lat},${lon});\n  way["aerialway"~"^(chair_lift|drag_lift|t-bar|j-bar|platter|rope_tow|gondola|cable_car|mixed_lift|magic_carpet)$"](around:${R},${lat},${lon});\n);\nout tags bb;`;
@@ -649,6 +673,6 @@
   const objectsDoc = (t, objects, updatedAt, by) => ({ v: 1, id: t.id, name: t.name, objects, updatedAt: updatedAt || Date.now(), by: by || 'snow' });
 
   const api = { clamp, ile, W, slug, uid, b64ToBuf, bufToB64, utf8ToB64, b64ToUtf8, GEO, hAt, finish, terenToJSON, terenFrom, packJSON, packFrom,
-    parseAsc, sampler, extent, overview, gridStep, buildTerrain, LIFT, ROAD, roadKind, bboxWGS, overpassQuery, ovArea, fetchOSM, projOSM, clipRuns, joinLines, osmToObjects, freshOSM, drawOSM, fitSlope, cropUI, gpGrids, gpPlan, gpPreview, gpBuild, findPlace, placeArea, widerArea, cropArea, findResorts, resortsFrom, unionPlace, demGrid, gpForest, orientTile, gpOrient, gpProbe, GitHub, objectsDoc };
+    parseAsc, sampler, extent, overview, gridStep, buildTerrain, LIFT, ROAD, roadKind, bboxWGS, overpassQuery, ovArea, fetchOSM, projOSM, clipRuns, joinLines, osmToObjects, freshOSM, drawOSM, fitSlope, cropUI, gpGrids, gpPlan, gpPreview, gpBuild, findPlace, placeArea, widerArea, cropArea, findResorts, resortsFrom, unionPlace, demGrid, gpForest, orientTile, gpOrient, gpProbe, runsOnMountain, GitHub, objectsDoc };
   (typeof window !== 'undefined' ? window : globalThis).SnowGory = api;
 })();

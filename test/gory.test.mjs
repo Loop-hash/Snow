@@ -157,3 +157,18 @@ console.log('gory: OK', { drzew: nT, krok: t.step });
   assert.ok(mx > 6600 && mx <= Wm, 'drzewa aż do końca obszaru: ' + mx);
   console.log('ośrodki: OK', R.length, 'drzew na 7 km:', big.trees.length / 3);
 }
+
+// ---------- zjazdy z telefonu na modelu góry ----------
+{
+  const ll = (x, y) => { const [lon, lat] = G.GEO.inv(t.x0 + x, t.y0 + y); return { lon, lat }; };
+  const T0 = 1764590000000, gps = [];
+  for (let k = 0; k <= 40; k++) { const p = ll(50 + k * 2, 280 - k * 6); gps.push({ t: T0 + k * 1000, ...p, spd: k === 10 ? null : 6 }); }   // 6 m/s w dół stoku
+  for (let k = 0; k < 10; k++) gps.push({ t: T0 + 100000 + k * 1000, ...ll(900, 900) });                                              // inny zjazd, poza górą
+  const reps = [{ t: 'run', key: 'r1', tsr: T0, dur: 40 }, { t: 'run', key: 'r2', tsr: T0 + 100000, dur: 9 }, { t: 'jump', key: 'j1', tsr: T0 + 5000 }];
+  const R = G.runsOnMountain(t, reps, gps);
+  assert.equal(R.length, 1, 'tylko zjazd na tej górze'); assert.equal(R[0].key, 'r1');
+  assert.ok(R[0].pts.length >= 35 && R[0].pts.every((p) => p[0] >= 0 && p[1] >= 0 && p[0] <= t.w && p[1] <= t.h));
+  assert.ok(Math.abs(R[0].pts[0][0] - 50) < 0.5 && Math.abs(R[0].pts[0][1] - 280) < 0.5, 'położenie ' + R[0].pts[0]);
+  const v = R[0].pts.map((p) => p[3]); assert.ok(v.every((x) => x > 18 && x < 26), 'prędkość km/h ' + v.slice(8, 12));
+  console.log('zjazdy na górze: OK', R[0].pts.length, 'punktów');
+}

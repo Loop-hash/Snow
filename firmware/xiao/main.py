@@ -10,6 +10,7 @@
 #   cal nose        - kalibracja 2/2: podnieś przód deski (przednia noga) o 20-40° i trzymaj 5 s
 #                     (dzięki temu Snow może być przyklejony w dowolnej pozycji, nawet do góry nogami)
 #   stance regular / stance goofy - która noga z przodu (decyduje, która krawędź to palce)
+#   arm 25          - Snow 25 cm od środka deski w stronę nosa (-25 = w stronę tyłu), poprawka na obroty
 #   raw 30          - nagrywaj surowe dane z czujnika przez 30 min (do testów), "raw off" = stop
 #   time 1764600000000 - aktualny czas z telefonu (ms od 1970), apka wysyła sama
 #   sync 0          - wyślij zapisane raporty o numerze większym niż 0
@@ -36,7 +37,7 @@ from lsm6ds3 import LSM6DS3, ODR, ACC_SCALE, GYRO_SCALE
 from tracker import Tracker
 from detect import Detector
 
-VERSION = "0.6"
+VERSION = "0.7"
 AUTO_MIN = getattr(C, "AUTO_SLEEP_MIN", 30)   # config.py nie przychodzi z apki, więc nowe ustawienia mają domyślne
 DATA = "data"
 EVENTS = DATA + "/events.jsonl"
@@ -79,6 +80,7 @@ class Snow:
         print("Snow", VERSION)
         self.stance = "regular"
         self.nose = None                 # kierunek nosa deski w osiach czujnika (z kalibracji 2/2)
+        self.arm_cm = 0                  # odległość od środka deski wzdłuż nosa [cm]
         self.adc = None
         if C.BAT_PIN is not None:
             from machine import ADC
@@ -175,6 +177,7 @@ class Snow:
             self.tr.bias = [float(x) for x in d["bias"]]
             self.nose = [float(x) for x in d["nose"]] if d.get("nose") else None
             self.stance = d.get("stance", "regular")
+            self.arm_cm = float(d.get("arm", 0))
         except Exception:
             pass
 
@@ -187,7 +190,8 @@ class Snow:
     def save_cal(self):
         try:
             with open(CAL_FILE, "w") as f:
-                json.dump({"up": self.up, "bias": self.tr.bias, "nose": self.nose, "stance": self.stance}, f)
+                json.dump({"up": self.up, "bias": self.tr.bias, "nose": self.nose, "stance": self.stance,
+                           "arm": self.arm_cm}, f)
         except Exception as e:
             print("Nie zapisałem kalibracji:", e)
 
@@ -202,6 +206,8 @@ class Snow:
         x = vunit(x)
         y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]]
         self.tr.xb, self.tr.yb, self.tr.zb = x, y, z
+        a = getattr(self, "arm_cm", 0) / 100
+        self.tr.arm = [a * x[0], a * x[1], a * x[2]] if abs(a) > 0.02 else None
 
     def collect(self, ms):
         """Zbiera dane przez ms. Zwraca (średnie żyro [LSB], średni akcel [g], czy stało)."""
@@ -363,7 +369,7 @@ class Snow:
     def hello(self):
         self.publish({"t": "hello", "v": VERSION, "boot": self.boot, "ms": time.ticks_ms(),
                       "seq": self.seq, "imu": self.imu.chip, "fw": self.fw, "start": Z.START,
-                      "stance": self.stance, "nose": self.nose is not None})
+                      "stance": self.stance, "nose": self.nose is not None, "arm": self.arm_cm})
 
     # ---------- surowe dane ----------
     def raw_start(self, minutes):
@@ -441,7 +447,7 @@ class Snow:
                  "run": self.det.run["n"] if self.det.run else 0, "runs": self.det.runs,
                  "free_min": self.free_min, "raw": self.raw_name if self.raw_f else "",
                  "imu": self.imu.chip, "overruns": self.imu.overruns, "synced": self.toff is not None,
-                 "stance": self.stance, "nose": self.nose is not None}
+                 "stance": self.stance, "nose": self.nose is not None, "arm": self.arm_cm}
             if self.bat is not None:
                 d["bat"] = self.bat
             self.publish(d)
@@ -451,6 +457,16 @@ class Snow:
             else:
                 ok = self.calibrate_flat()
                 self.publish({"t": "cal", "step": "flat", "ok": ok, "nose": self.nose is not None})
+        elif cmd == "arm":
+            try:
+                cm = max(-80.0, min(80.0, float(arg)))
+                self.arm_cm = cm
+                self.make_frame()
+                self.save_cal()
+                self.say("Snow %d cm od środka deski (%s)" % (abs(cm), "w stronę nosa" if cm > 0 else "w stronę tyłu" if cm < 0 else "na środku"))
+            except ValueError:
+                self.say("arm <cm>, np. arm 25 albo arm -25")
+            self.publish({"t": "arm", "cm": self.arm_cm})
         elif cmd == "stance":
             if arg in ("regular", "goofy"):
                 self.stance = arg

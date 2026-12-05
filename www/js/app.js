@@ -112,7 +112,17 @@ function calCard(on) {
       <div class="btns"><button class="btn" data-act="cal" data-step="flat" ${dis}>${busy('flat') ? 'Krok 1… nie ruszaj' : 'Krok 1: płasko'}</button>
         <button class="btn ${S.cal.flat ? 'lime' : ''}" data-act="cal" data-step="nose" ${dis}>${busy('nose') ? 'Krok 2… trzymaj' : 'Krok 2: przód w górę'}</button></div>
       ${nose ? '<p class="dim">Snow wie, gdzie jest nos deski i która krawędź to palce.</p>' : '<p class="dim">Bez kroku 2 Snow zakłada, że jest przyklejony prosto (oś X w stronę nosa).</p>'}
+      ${'arm' in h ? armRow(on, h.arm || 0) : ''}
     </section>`;
+}
+// gdzie jest Snow wzdłuż deski: poza środkiem w obrocie czuje siłę odśrodkową (firmware 0.7 ją odejmuje)
+function armRow(on, cm) {
+  const P = [[0, 'Środek'], [25, 'Przednie wiązanie'], [-25, 'Tylne wiązanie']], dis = on ? '' : 'disabled';
+  const known = P.some(([v]) => v === Math.round(cm));
+  return `<div class="armrow"><span class="h2">Gdzie jest Snow</span>
+      <div class="seg2 tri">${P.map(([v, l]) => `<button class="${Math.round(cm) === v ? 'on' : ''}" data-act="arm" data-v="${v}" ${dis}>${l}</button>`).join('')}</div>
+      <div class="findrow"><input type="number" id="armCm" inputmode="numeric" step="1" min="-80" max="80" value="${Math.round(cm)}" ${dis}><span class="dim">cm od środka (+ w stronę nosa, − w stronę tyłu)</span><button class="btn" data-act="arm-set" ${dis}>Zapisz</button></div>
+      <p class="dim">${Math.abs(cm) < 3 ? 'Na środku deski skoki z obrotem liczą się bez poprawek.' : `${known ? '' : 'Własne miejsce. '}Snow odejmuje siłę odśrodkową z obrotu, więc skoki z obrotem liczą się mimo ${Math.round(Math.abs(cm))} cm od środka.`}</p></div>`;
 }
 function fwCard() {
   const B = S.fwBundle, h = S.hello, on = S.link === 'connected' && !S.sleep;
@@ -239,6 +249,10 @@ async function onMessage(d) {
       S.cal.busy = null; S.cal[d.step] = !!d.ok;
       if (d.step === 'flat' && d.nose === false) S.cal.nose = null;
       if (d.step === 'nose' && d.ok && S.hello) S.hello.nose = true;
+      if (S.view === 'settings') render();
+      break;
+    case 'arm':
+      if (S.hello) S.hello.arm = d.cm;
       if (S.view === 'settings') render();
       break;
     case 'stance':
@@ -475,7 +489,10 @@ function runView() {
       <div class="card stat"><small>cięte</small><b>${r.carve}%</b></div>
       <div class="card stat"><small>dystans</small><b>${r.dist > 50 ? fmtNum(r.dist / 1000, 2) + ' km' : '–'}</b></div>
     </div>
-    <section class="card tip"><span class="h">Wskazówka</span><p>${esc(runTip(r))}</p></section>`;
+    <section class="card tip"><span class="h">Wskazówka</span><p>${esc(runTip(r))}</p></section>
+    <div class="btns end">${S.delRun === r.key
+      ? `<span class="dim">Usunąć zjazd ${r.no} razem z jego skokami?</span><button class="btn red" data-act="run-del-yes">Usuń</button><button class="btn ghost" data-act="run-del-no">Nie</button>`
+      : '<button class="btn small ghost" data-act="run-del">Usuń ten zjazd…</button>'}</div>`;
 }
 
 // ---------- Mapa (góry) ----------
@@ -632,6 +649,20 @@ async function onAct(el) {
     if (r) S.runKey = r.key;
     return go('run');
   }
+  if (a === 'run-del') { S.delRun = S.runKey; return render(); }
+  if (a === 'run-del-no') { S.delRun = null; return render(); }
+  if (a === 'run-del-yes') {
+    const s0 = S.sum, r = s0 && s0.runs.find((x) => x.key === S.delRun); S.delRun = null;
+    if (!r) return render();
+    const t0 = r.tsr - 5000, t1 = r.tsr + (r.dur || 0) * 1000 + 5000;
+    const extra = (await store.reportsOfDay(S.day)).filter((x) => (x.t === 'jump' || x.t === 'crash') && x.tsr >= t0 && x.tsr <= t1).map((x) => x.key);
+    await store.deleteReports([r.key, ...extra]);
+    const i = s0.runs.indexOf(r), nb = s0.runs[i + 1] || s0.runs[i - 1];
+    await loadDay();
+    log(`Usunięto zjazd ${r.no}`); toast(`Usunięto zjazd ${r.no}`);
+    if (nb) { S.runKey = nb.key; return render(); }
+    return go('day');
+  }
   if (a === 'run-step') {
     if (el.dataset.key) S.runKey = el.dataset.key;
     return render();
@@ -654,6 +685,12 @@ async function onAct(el) {
     if (!(await link.send(step === 'nose' ? 'cal nose' : 'cal'))) return toast('Snow nie jest połączony');
     S.cal.busy = step; render();
     setTimeout(() => { if (S.cal.busy === step) { S.cal.busy = null; render(); } }, 12000);
+    return;
+  }
+  if (a === 'arm' || a === 'arm-set') {
+    const v = a === 'arm' ? Number(el.dataset.v) : Number(($('#armCm') || {}).value);
+    if (!Number.isFinite(v) || Math.abs(v) > 80) return toast('Podaj od -80 do 80 cm');
+    if (!(await link.send('arm ' + Math.round(v)))) return toast('Snow nie jest połączony');
     return;
   }
   if (a === 'stance') {

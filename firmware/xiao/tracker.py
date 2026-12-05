@@ -34,6 +34,7 @@ class Tracker:
         self.fl = None                   # dane bieżącego lotu
         self.land = None                 # lot po lądowaniu (czekamy na uderzenie)
         self.jumps = []                  # gotowe loty do odebrania
+        self.arm = None                  # gdzie Snow jest względem środka deski [m, osie czujnika]
 
     def attitude(self, ux, uy, uz):
         """(pochylenie nosa, przechył w poprzek) deski w stopniach."""
@@ -64,6 +65,8 @@ class Tracker:
         kv = dt / 1.0          # średnia drgań (1 s)
         still_w = 3.0 * D2R
         ffg = self.ff_g
+        arm = self.arm
+        G = 9.81
         for i in range(k):
             v = unpack("<6h", buf, i * 12)
             rx = v[gi]
@@ -75,6 +78,15 @@ class Tracker:
             ax = v[ai] * AS
             ay = v[ai + 1] * AS
             az = v[ai + 2] * AS
+            if arm:
+                # Snow poza środkiem deski: w obrocie czuje siłę odśrodkową w x (w x r).
+                # Odejmujemy ją, żeby w locie z obrotem był "lot", a nie ~1 g przy wiązaniu.
+                rx_, ry_, rz_ = arm
+                wr = wx * rx_ + wy * ry_ + wz * rz_
+                w2 = wx * wx + wy * wy + wz * wz
+                ax -= (wx * wr - rx_ * w2) / G
+                ay -= (wy * wr - ry_ * w2) / G
+                az -= (wz * wr - rz_ * w2) / G
             # pion obraca się razem z deską: du/dt = u x w
             nx = ux + (uy * wz - uz * wy) * dt
             ny = uy + (uz * wx - ux * wz) * dt

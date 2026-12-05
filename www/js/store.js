@@ -73,6 +73,15 @@ export async function allDays() {
   });
 }
 
+// usuwa raporty o podanych kluczach (zjazd razem z jego skokami i wywrotkami)
+export async function deleteReports(keys) {
+  if (!keys.length) return;
+  const d = await db();
+  const tx = d.transaction('reports', 'readwrite');
+  const s = tx.objectStore('reports');
+  for (const k of keys) s.delete(k);
+  await done(tx);
+}
 export async function addGps(points) {
   if (!points.length) return;
   const d = await db();
