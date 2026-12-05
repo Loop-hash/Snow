@@ -217,6 +217,7 @@ async function onMessage(d) {
         if (S.sleep === 'asleep') log('Snow obudził się bez prośby z apki: ' + why);
       }
       if (S.sleep) { if (S.sleep === 'waking') toast('Snow obudzony'); setSleep(null); }
+      S.wantWake = false; link.fast = false;
       bootOffsets[d.boot] = Date.now() - d.ms;
       const keep = Object.keys(bootOffsets).map(Number).sort((a, b) => b - a).slice(0, 30);
       bootOffsets = Object.fromEntries(keep.map((k) => [k, bootOffsets[k]]));
@@ -298,7 +299,7 @@ async function onMessage(d) {
     case 'sleeping':
       if (d.since != null) {          // śpiący Snow na chwilę się obudził i pyta: wstawać?
         if (d.every) { S.sleepEvery = d.every; store.setSetting('snowSleepEvery', d.every); }
-        if (S.sleep === 'waking') await link.send('wake');
+        if (S.sleep === 'waking' || S.wantWake) { S.wantWake = false; await link.send('wake'); }
         else { await link.send('zzz'); if (S.sleep !== 'asleep') setSleep('asleep'); }
       } else {                        // właśnie zasypia (z apki albo sam, po długim postoju)
         log(d.why === 'auto' ? 'Snow zasnął sam (długo leżał bez ruchu)' : 'Snow zasnął');
@@ -791,15 +792,19 @@ function settingsView() {
   return `<header class="top"><div><span class="sub">Snow</span><h1>Ustawienia</h1></div>${snowChip()}</header>
     <section class="card set">
       <span class="h">Urządzenie</span>
-      <div class="kv"><span>Stan</span><b>${esc(S.sleep === 'waking' ? 'budzę…' : S.sleep ? 'śpi' : stTxt)}</b></div>
+      <div class="kv"><span>Stan</span><b>${esc(S.finding ? 'szukam…' : S.sleep === 'waking' ? 'budzę…' : S.sleep ? 'śpi' : stTxt)}</b></div>
       ${h ? `<div class="kv"><span>Firmware</span><b>${esc(h.v)} · włączenie ${h.boot} · raportów ${h.seq}</b></div>` : ''}
       ${S.status ? `<div class="kv"><span>Pamięć</span><b>ok. ${S.status.free_min} min surowych danych</b></div>` : ''}
       ${L && L.bat != null ? `<div class="kv"><span>Bateria</span><b>${L.bat}%</b></div>` : ''}
+      ${S.finding ? `<p class="dim">Szukam Snowa: <b id="findT">${fmtDur(S.finding.t / 1000)}</b> z ${fmtDur(S.finding.max / 1000)}. Jeśli śpi, odezwie się przy najbliższym nasłuchu: co 20 s, po godzinie snu co minutę, po dobie co 5 min. Przycisk RESET na urządzeniu budzi go od razu.</p>` : ''}
       <div class="btns">
-        ${link.deviceId ? `<button class="btn" data-act="pair">Zmień urządzenie</button><button class="btn ghost" data-act="forget">Zapomnij</button>`
-          : '<button class="btn lime" data-act="pair">Dodaj Snow</button>'}
+        ${S.finding ? '<button class="btn ghost" data-act="find-stop">Przerwij</button>'
+          : link.deviceId ? `<button class="btn" data-act="pair">Zmień urządzenie</button>${S.forgetAsk ? '' : '<button class="btn ghost" data-act="forget">Zapomnij</button>'}`
+          : '<button class="btn lime" data-act="find">Dodaj Snow</button>'}
         ${on ? '<button class="btn ghost" data-act="cmd" data-cmd="status">Odśwież stan</button>' : ''}
       </div>
+      ${S.forgetAsk ? `<div class="danger"><p>${S.sleep ? 'Snow śpi. Po zapomnieniu apka znajdzie go znowu dopiero, gdy się obudzi (najszybciej: RESET). ' : ''}Zapomnieć Snowa?</p>
+        <div class="btns"><button class="btn red" data-act="forget-yes">Tak, zapomnij</button><button class="btn ghost" data-act="forget-no">Nie</button></div></div>` : ''}
       ${!link.deviceId ? '' : S.sleep === 'waking' ? '<div class="btns"><button class="btn" disabled>Budzę…</button></div>'
         : S.sleep ? `<p class="dim">Śpi i co ${S.sleepEvery < 60 ? S.sleepEvery + ' s' : Math.round(S.sleepEvery / 60) + ' min'} na chwilę nasłuchuje apki. Przycisk RESET na urządzeniu budzi go od razu.</p><div class="btns"><button class="btn lime" data-act="snow-wake">Obudź</button></div>`
         : on ? '<p class="dim">Uśpiony Snow prawie nie zużywa baterii. Sam też zaśnie po 30 min leżenia bez apki.</p><div class="btns"><button class="btn" data-act="snow-sleep">Uśpij</button></div>' : ''}
@@ -969,11 +974,18 @@ async function onAct(el) {
     return;
   }
   if (a === 'snow-wake') return wakeSnow();
-  if (a === 'forget') {
+  if (a === 'forget') { S.forgetAsk = true; return render(); }
+  if (a === 'forget-no') { S.forgetAsk = false; return render(); }
+  if (a === 'forget-yes') {
+    S.forgetAsk = false;
     await link.forget();
     store.setSetting('deviceId', null);
+    S.wantWake = false;
+    setSleep(null);
     return render();
   }
+  if (a === 'find') return doFind();
+  if (a === 'find-stop') { if (link.cancelFind) link.cancelFind(); return undefined; }
   if (a === 'cmd') {
     const ok = await link.send(el.dataset.cmd);
     if (!ok) toast('Snow nie jest połączony');
@@ -1007,6 +1019,36 @@ async function onToggle(el) {
     settings.coachLaps = el.checked;
     store.setSetting('coachLaps', settings.coachLaps);
   }
+}
+
+// Dodaj Snow: szukamy sami i czekamy też na śpiącego (nasłuchuje 2,5 s co 20 s - 5 min)
+async function doFind() {
+  if (!hasBle()) return toast('Bluetooth działa tylko w apce na telefonie');
+  if (S.finding) return undefined;
+  const max = 320 * 1000;      // śpi ponad dobę: nasłuchuje co 5 min
+  S.finding = { t: 0, max };
+  render();
+  const dev = await link.find(max, (t) => {
+    if (!S.finding) return;
+    S.finding.t = t;
+    const el = $('#findT');
+    if (el) el.textContent = fmtDur(t / 1000);
+  });
+  S.finding = null;
+  if (dev === 'picker') return doPair();
+  if (!dev) {
+    if (link.state === 'btoff') toast('Włącz Bluetooth');
+    else toast('Nie znalazłem Snowa. Wciśnij RESET na urządzeniu i spróbuj jeszcze raz.');
+    return render();
+  }
+  S.wantWake = true;          // jeśli śpi, od razu go budzimy
+  link.fast = true;           // trafić w jego krótkie okienko
+  store.setSetting('deviceId', dev.deviceId);
+  toast('Znalazłem Snow, łączę…');
+  render();
+  await link.use(dev.deviceId);
+  render();
+  return undefined;
 }
 
 async function doPair() {

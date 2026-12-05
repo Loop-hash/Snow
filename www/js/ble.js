@@ -79,6 +79,47 @@ export class SnowLink {
     return this.deviceId;
   }
 
+  // Szukanie Snowa bez okienka systemowego. Śpiący Snow nadaje tylko ~2,5 s co 20 s - 5 min,
+  // a okienko Androida kończy szukanie po kilku sekundach ("No device found").
+  // Zwraca urządzenie, null (nie znalazł / przerwane) albo 'picker' (brak skanowania: użyj okienka).
+  async find(maxMs, onTick) {
+    if (!this.ready && !(await this.init())) return null;
+    if (!(await this.ensureEnabled())) {
+      this.setState('btoff');
+      return null;
+    }
+    const B = native().BleClient;
+    if (!B.requestLEScan) return 'picker';
+    return new Promise((res) => {
+      let done = false;
+      const t0 = Date.now();
+      let tick = null;
+      const finish = async (v) => {
+        if (done) return;
+        done = true;
+        clearInterval(tick);
+        this.cancelFind = null;
+        try { await B.stopLEScan(); } catch (e) { /* */ }
+        res(v);
+      };
+      this.cancelFind = () => finish(null);
+      tick = setInterval(() => {
+        if (onTick) onTick(Date.now() - t0);
+        if (Date.now() - t0 > maxMs) finish(null);
+      }, 1000);
+      B.requestLEScan({ services: [SVC] }, (r) => { if (r && r.device) finish(r.device); })
+        .catch((e) => { this.onLog('Szukanie: ' + (e.message || e)); finish('picker'); });
+    });
+  }
+
+  async use(id) {
+    await this.disconnect();
+    this.deviceId = id;
+    this.wanted = true;
+    await this.connect();
+    return id;
+  }
+
   async start() {
     if (!this.ready && !(await this.init())) return;
     if (!this.deviceId) {
