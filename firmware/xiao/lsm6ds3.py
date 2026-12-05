@@ -114,6 +114,11 @@ class LSM6DS3:
                 self.i2c.readfrom_mem_into(self.addr, _FIFO_DATA, mv[i:i + 2])
         return k
 
+    def power_down(self):
+        """Przed snem: akcelerometr i żyroskop wyłączone (inaczej ok. 1 mA cały czas)."""
+        self._w(_CTRL1_XL, 0x00)
+        self._w(_CTRL2_G, 0x00)
+
     def read_now(self):
         """Aktualny odczyt bez FIFO: (gx, gy, gz, ax, ay, az) w surowych LSB."""
         self.i2c.readfrom_mem_into(self.addr, _OUTX_L_G, self._raw)

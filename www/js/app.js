@@ -34,6 +34,33 @@ const settings = {
   rawMin: store.getSetting('rawMin', 25),
 };
 let lastSeq = store.getSetting('lastSeq', 0);
+// sen Snowa: null = nie śpi, 'asleep' = śpi (sam albo z apki), 'waking' = apka próbuje go obudzić
+S.sleep = store.getSetting('snowSleep', null);
+S.sleepEvery = store.getSetting('snowSleepEvery', 20);
+let wakeT = null;
+function setSleep(v) {
+  S.sleep = v; store.setSetting('snowSleep', v);
+  link.fast = v === 'waking';
+  if (v !== 'waking') clearTimeout(wakeT);
+  if (S.view === 'settings' || S.view === 'day') render();
+}
+function wakeSnow() {
+  if (!link.deviceId) return;
+  setSleep('waking');
+  link.start();
+  toast(`Budzę Snow… do ${S.sleepEvery < 60 ? S.sleepEvery + ' s' : Math.round(S.sleepEvery / 60) + ' min'}`);
+  clearTimeout(wakeT);
+  wakeT = setTimeout(() => {
+    if (S.sleep !== 'waking') return;
+    setSleep('asleep');
+    toast('Snow się nie odzywa. Jest w zasięgu? Jeśli tak, wciśnij RESET na urządzeniu.');
+  }, (S.sleepEvery + 60) * 1000);
+}
+async function sleepSnow() {
+  if (!(await link.send('sleep'))) return toast('Snow nie jest połączony');
+  setSleep('asleep');
+  toast('Usypiam Snow. Obudzisz go tutaj albo przyciskiem RESET.');
+}
 let bootOffsets = store.getSetting('bootOffsets', {});
 
 const link = new SnowLink({
@@ -82,6 +109,7 @@ async function onMessage(d) {
   switch (d.t) {
     case 'hello': {
       S.hello = d;
+      if (S.sleep) { if (S.sleep === 'waking') toast('Snow obudzony'); setSleep(null); }
       bootOffsets[d.boot] = Date.now() - d.ms;
       const keep = Object.keys(bootOffsets).map(Number).sort((a, b) => b - a).slice(0, 30);
       bootOffsets = Object.fromEntries(keep.map((k) => [k, bootOffsets[k]]));
@@ -127,6 +155,17 @@ async function onMessage(d) {
     case 'sync_end':
       log(`Raporty aktualne (ostatni nr ${d.seq})`);
       break;
+    case 'sleeping':
+      if (d.since != null) {          // śpiący Snow na chwilę się obudził i pyta: wstawać?
+        if (d.every) { S.sleepEvery = d.every; store.setSetting('snowSleepEvery', d.every); }
+        if (S.sleep === 'waking') await link.send('wake');
+        else { await link.send('zzz'); if (S.sleep !== 'asleep') setSleep('asleep'); }
+      } else {                        // właśnie zasypia (z apki albo sam, po długim postoju)
+        log(d.why === 'auto' ? 'Snow zasnął sam (długo leżał bez ruchu)' : 'Snow zasnął');
+        S.sleepEvery = 20; store.setSetting('snowSleepEvery', 20);
+        setSleep('asleep');
+      }
+      break;
     case 'error':
       log('BŁĄD w Snow: ' + d.msg);
       toast('Błąd w Snow: ' + d.msg);
@@ -166,10 +205,11 @@ async function loadDay() {
 // ---------- widok: Dzień ----------
 function snowChip() {
   const st = S.link;
-  const on = st === 'connected';
-  const col = on ? '#D4F56A' : st === 'connecting' ? '#FFB04D' : '#5A5C63';
+  const on = st === 'connected' && !S.sleep;
+  const col = on ? '#D4F56A' : S.sleep === 'waking' ? '#FFB04D' : S.sleep ? '#8B8CF8' : st === 'connecting' ? '#FFB04D' : '#5A5C63';
   const bat = S.live && S.live.bat != null ? `${S.live.bat}%` : '';
-  const sub = on ? (bat || 'połączony') : st === 'connecting' ? 'łączę…' : st === 'nodevice' ? 'dotknij, aby dodać'
+  const sub = S.sleep === 'waking' ? 'budzę…' : S.sleep ? 'śpi · dotknij, by obudzić'
+    : on ? (bat || 'połączony') : st === 'connecting' ? 'łączę…' : st === 'nodevice' ? 'dotknij, aby dodać'
     : st === 'btoff' ? 'włącz Bluetooth' : st === 'noble' ? 'tylko w apce' : 'rozłączony';
   return `<button class="chip" data-act="chip" id="snowChip">
     <i class="dot" style="background:${col}"></i>
@@ -392,7 +432,7 @@ let updating = false;
 
 function settingsView() {
   const st = S.link;
-  const on = st === 'connected';
+  const on = st === 'connected' && !S.sleep;
   const h = S.hello;
   const L = S.live && Date.now() - S.liveAt < 5000 ? S.live : null;
   const stTxt = { connected: 'połączony', connecting: 'łączę…', disconnected: 'rozłączony (łączę ponownie)', nodevice: 'nie dodany',
@@ -406,7 +446,7 @@ function settingsView() {
   return `<header class="top"><div><span class="sub">Snow</span><h1>Ustawienia</h1></div>${snowChip()}</header>
     <section class="card set">
       <span class="h">Urządzenie</span>
-      <div class="kv"><span>Stan</span><b>${esc(stTxt)}</b></div>
+      <div class="kv"><span>Stan</span><b>${esc(S.sleep === 'waking' ? 'budzę…' : S.sleep ? 'śpi' : stTxt)}</b></div>
       ${h ? `<div class="kv"><span>Firmware</span><b>${esc(h.v)} · włączenie ${h.boot} · raportów ${h.seq}</b></div>` : ''}
       ${S.status ? `<div class="kv"><span>Pamięć</span><b>ok. ${S.status.free_min} min surowych danych</b></div>` : ''}
       ${L && L.bat != null ? `<div class="kv"><span>Bateria</span><b>${L.bat}%</b></div>` : ''}
@@ -415,6 +455,9 @@ function settingsView() {
           : '<button class="btn lime" data-act="pair">Dodaj Snow</button>'}
         ${on ? '<button class="btn ghost" data-act="cmd" data-cmd="status">Odśwież stan</button>' : ''}
       </div>
+      ${!link.deviceId ? '' : S.sleep === 'waking' ? '<div class="btns"><button class="btn" disabled>Budzę…</button></div>'
+        : S.sleep ? `<p class="dim">Śpi i co ${S.sleepEvery < 60 ? S.sleepEvery + ' s' : Math.round(S.sleepEvery / 60) + ' min'} na chwilę nasłuchuje apki. Przycisk RESET na urządzeniu budzi go od razu.</p><div class="btns"><button class="btn lime" data-act="snow-wake">Obudź</button></div>`
+        : on ? '<p class="dim">Uśpiony Snow prawie nie zużywa baterii. Sam też zaśnie po 30 min leżenia bez apki.</p><div class="btns"><button class="btn" data-act="snow-sleep">Uśpij</button></div>' : ''}
     </section>
     <section class="card set">
       <span class="h">Kalibracja</span>
@@ -487,6 +530,7 @@ async function onAct(el) {
   if (a === 'gh-forget-no') { ghAsk = false; return render(); }
   if (a === 'gh-forget-yes') { store.setSetting('gh', null); ghEdit = false; ghAsk = false; toast('Odłączono GitHuba'); return render(); }
   if (a === 'chip') {
+    if (S.sleep === 'asleep') return wakeSnow();
     if (S.link === 'nodevice') return doPair();
     if (S.link === 'disconnected' || S.link === 'btoff') return link.start();
     return go('settings');
@@ -511,6 +555,8 @@ async function onAct(el) {
     return go('day');
   }
   if (a === 'pair') return doPair();
+  if (a === 'snow-sleep') return sleepSnow();
+  if (a === 'snow-wake') return wakeSnow();
   if (a === 'forget') {
     await link.forget();
     store.setSetting('deviceId', null);
@@ -642,6 +688,7 @@ async function boot() {
     }
   }, 1000);
   await link.init();
+  if (S.sleep === 'waking') S.sleep = 'asleep';      // budzenie przerwane zamknięciem apki
   if (link.deviceId) link.start();
   else if (hasBle()) S.link = 'nodevice';
   if (settings.gps && hasBle()) await gps.start();     // hasBle = działamy w apce na telefonie

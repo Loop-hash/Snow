@@ -21,6 +21,7 @@ export class SnowLink {
     this.deviceId = deviceId || null;
     this.state = 'off';       // off | nodevice | btoff | connecting | connected | disconnected | noble
     this.wanted = false;      // czy próbujemy utrzymać połączenie
+    this.fast = false;        // budzenie: Snow nadaje tylko ~2,5 s co 20-300 s, więc łączymy się prawie bez przerwy
     this.retry = null;
     this.ready = false;
     this.splitter = new LineSplitter((line) => {
@@ -100,7 +101,7 @@ export class SnowLink {
     const id = this.deviceId;
     this.setState('connecting');
     try {
-      await B.connect(id, () => this.onDisconnected(), { timeout: 12000 });
+      await B.connect(id, () => this.onDisconnected(), { timeout: this.fast ? 30000 : 12000 });
       this.splitter.reset();
       await B.startNotifications(id, SVC, TX, (dv) => {
         this.splitter.push(new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength));
@@ -123,7 +124,7 @@ export class SnowLink {
 
   scheduleRetry(ms) {
     clearTimeout(this.retry);
-    if (this.wanted && this.deviceId) this.retry = setTimeout(() => this.connect(), ms);
+    if (this.wanted && this.deviceId) this.retry = setTimeout(() => this.connect(), this.fast ? 500 : ms);
   }
 
   async send(cmd) {

@@ -2,7 +2,8 @@
 XIAO (wirtualny zegar), udawanym LSM6DS3 (FIFO, wzór) i Bluetooth (telefon).
 Scenariusz: dzień na stoku - zjazd z carvingiem i skokiem 180, postój, orczyk,
 zjazd ześlizgami zakończony wywrotką.
-Użycie: python run_sim.py <A|B> <katalog_wyj>"""
+Scenariusz S: sen i budzenie z apki (sleep, pobudki co 20 s, zzz, wake, samouśpienie).
+Użycie: python run_sim.py <A|B|S> <katalog_wyj>"""
 import sys, os, io, math, random, struct, types, time, traceback, shutil, json
 
 SCEN = sys.argv[1]
@@ -16,8 +17,9 @@ random.seed(1)
 CFG = dict(
     A=dict(rollback=True, swap=False, odr=103.0),
     B=dict(rollback=False, swap=True, odr=104.6),
+    S=dict(rollback=True, swap=False, odr=104.0),
 )[SCEN]
-END = 226.0
+END = 226.0 if SCEN != "S" else 400.0
 
 
 class Clock:
@@ -59,6 +61,8 @@ def carve(t, t0, amp, f, yaw):
 
 def motion(t):
     """(phi [°], phi' [°/s], obrót wokół pionu [°/s], siła właściwa [g] lub None, szum akcel [g], szum żyro)"""
+    if SCEN == "S":
+        return 0, 0, 0, None, 0.003, 0.15                  # leży na biurku
     if 15 <= t < 35:                                   # zjazd 1: carving 40°
         phi, dphi, yaw = carve(t, 15, 40, 0.35, 40)
         return phi, dphi, yaw, (0.0, 0.0, 1 / math.cos(math.radians(phi))), 0.15, 2.0
@@ -200,8 +204,33 @@ class I2C:
         devices[addr].write(reg, bytes(data))
 
 
+class DeepSleep(BaseException):
+    pass
+
+
+class RTC:
+    mem = b""
+
+    def memory(self, data=None):
+        if data is None:
+            return RTC.mem
+        RTC.mem = bytes(data)
+
+
+SLEEPS = []          # (czas, ms) każdego zaśnięcia
+_reset = [1]
+
+
+def deepsleep(ms=0):
+    SLEEPS.append((round(clk.t, 2), ms))
+    raise DeepSleep(ms)
+
+
 machine = types.ModuleType("machine")
 machine.Pin, machine.I2C, machine.SoftI2C = Pin, I2C, I2C
+machine.RTC, machine.deepsleep = RTC, deepsleep
+machine.PWRON_RESET, machine.DEEPSLEEP_RESET = 1, 4
+machine.reset_cause = lambda: _reset[0]
 sys.modules["machine"] = machine
 
 PHONE = []          # co dostał telefon (złożone linie)
@@ -281,12 +310,13 @@ def write(txt):
     return f
 
 
-events += [(8.0, connect(185)), (8.5, write("time 1764590000000")), (9.0, write("raw 3")),
-           (50.0, write("status")),
-           (60.0, disconnect),                              # telefon traci zasięg
-           (200.0, connect()),                              # wraca (MTU 20)
-           (201.0, write("sync 0")),
-           (215.0, write("files")), (216.0, write("bla"))]
+if SCEN != "S":
+    events += [(8.0, connect(185)), (8.5, write("time 1764590000000")), (9.0, write("raw 3")),
+               (50.0, write("status")),
+               (60.0, disconnect),                              # telefon traci zasięg
+               (200.0, connect()),                              # wraca (MTU 20)
+               (201.0, write("sync 0")),
+               (215.0, write("files")), (216.0, write("bla"))]
 
 sys.path.insert(0, XIAO)
 out = io.StringIO()
@@ -302,10 +332,83 @@ class Tee:
 
 
 sys.stdout = Tee()
-try:
-    import main  # noqa (uruchamia run())
-finally:
+if SCEN != "S":
+    try:
+        import main  # noqa (uruchamia run())
+    finally:
+        sys.stdout = real_stdout
+else:
+    import config
+    config.AUTO_SLEEP_MIN = 0.5            # samouśpienie po 30 s (zamiast 30 min), żeby symulacja była krótka
+    LOG = []
+
+    def boot(label, evs):
+        """Jedno uruchomienie main.py: od włączenia albo pobudki do zaśnięcia (albo końca symulacji)."""
+        for m in ("boot", "main", "sleep", "ble_uart"):
+            sys.modules.pop(m, None)
+        PHONE.clear(); _rx[0] = ""
+        BLE.inst = None
+        t0 = clk.t
+        events[:] = [(t0 + dt, f) for dt, f in evs]
+        n0 = len(SLEEPS)
+        try:
+            import boot  # noqa (jak na XIAO: najpierw boot.py, potem main.py)
+            import main  # noqa
+            how = "koniec"
+        except DeepSleep:
+            how = "sen %d s" % (SLEEPS[-1][1] // 1000)
+        except KeyboardInterrupt:
+            how = "koniec symulacji"
+        lines = [l for _, l in PHONE]
+        ts = [json.loads(l).get("t") for l in lines]
+        LOG.append((label, round(t0, 1), round(clk.t - t0, 2), how, " ".join(t for i, t in enumerate(ts) if t != "live" or (i and ts[i - 1] != "live"))))
+        return how, lines
+
+    def answer_sleeping(word):
+        """Telefon: gdy Snow powie 'sleeping', odpowiada word."""
+        def f():
+            if any('"sleeping"' in l for _, l in PHONE):
+                write(word)()
+            else:
+                events.append((clk.t + 0.3, f))
+        return f
+
+    def answer_hello():
+        """Telefon jak apka: na 'hello' odsyła czas."""
+        def f():
+            if any('"hello"' in l for _, l in PHONE):
+                write("time 1764590000000")()
+            else:
+                events.append((clk.t + 0.3, f))
+        return f
+
+    # 1. zwykły start, apka łączy się i usypia Snow
+    how1, l1 = boot("start", [(8.0, connect(185)), (8.3, answer_hello()), (12.0, write("sleep"))])
+    # 2. pobudka, apki nie ma: po ~2,5 s z powrotem spać
+    _reset[0] = 4; advance(20)
+    how2, l2 = boot("pobudka bez apki", [])
+    # 3. pobudka, apka jest i mówi "śpij dalej"
+    advance(20)
+    how3, l3 = boot("pobudka, apka: zzz", [(0.8, connect(185)), (1.0, answer_sleeping("zzz"))])
+    # 4. pobudka, apka chce go obudzić; potem apka znika, Snow leży -> sam zasypia po 30 s
+    advance(20)
+    how4, l4 = boot("pobudka, apka: wake", [(0.8, connect(185)), (1.0, answer_sleeping("wake")), (1.2, answer_hello()),
+                                             (10.0, disconnect)])
+    why4 = json.loads(RTC.mem or b"{}").get("why")
+    # 5. RESET przyciskiem po zaśnięciu: zwykły start mimo zapisanego snu
+    _reset[0] = 1; advance(20)
+    how5, l5 = boot("RESET", [(3.0, connect(185)), (3.3, answer_hello())])
     sys.stdout = real_stdout
+    for r in LOG:
+        print("%-22s t=%6.1f  trwało %6.2f s  -> %-18s  do telefonu: %s" % r)
+    ok = (how1 == "sen 20 s" and l1 and json.loads(l1[-1]).get("why") == "app"
+          and how2 == "sen 20 s" and LOG[1][2] < 3.5
+          and how3 == "sen 20 s" and any('"sleeping"' in l for l in l3) and LOG[2][2] < 4
+          and how4 == "sen 20 s" and any('"hello"' in l for l in l4) and why4 == "auto" and 38 < LOG[3][2] < 45
+          and how5 in ("koniec", "koniec symulacji") and any('"hello"' in l for l in l5) and RTC.mem == b"")
+    print("SEN:", "OK" if ok else "BŁĄD")
+    open("console.txt", "w").write(out.getvalue())
+    sys.exit(0 if ok else 1)
 open("console.txt", "w").write(out.getvalue())
 with open("phone.txt", "w") as f:
     for t, l in PHONE:

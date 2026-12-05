@@ -7,6 +7,7 @@ I2C_FREQ = 100000      # 100 kHz: pewniej przy przewodach; FIFO 104 Hz i tak zaj
 
 # --- Telefon (Bluetooth) ---
 BLE_NAME = "Snow"    # pod tą nazwą widać go w telefonie
+AUTO_SLEEP_MIN = 30  # zaśnij sam, gdy tyle minut leży bez ruchu i bez apki (0 = nigdy)
 
 # --- Konsola (Thonny) ---
 LIVE_PRINT = True    # co 1 s wypisuj stan w konsoli

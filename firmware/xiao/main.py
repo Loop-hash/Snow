@@ -11,7 +11,13 @@
 #   time 1764600000000 - aktualny czas z telefonu (ms od 1970), apka wysyła sama
 #   sync 0          - wyślij zapisane raporty o numerze większym niż 0
 #   files           - pliki w pamięci,  del raw / del events - usuń
+#   sleep           - uśpij (budzi się na "wake" z apki albo przyciskiem RESET), opis w sleep.py
 #   help
+
+# Najpierw sen: po krótkiej pobudce ze snu Snow tylko nasłuchuje apki i zasypia z powrotem,
+# zanim wczytają się ciężkie moduły (krótsza pobudka = mniej baterii).
+import sleep as Z
+_BLE = Z.standby()
 
 import time
 import os
@@ -25,7 +31,7 @@ from lsm6ds3 import LSM6DS3, ODR, ACC_SCALE, GYRO_SCALE
 from tracker import Tracker
 from detect import Detector
 
-VERSION = "0.3"
+VERSION = "0.4"
 DATA = "data"
 EVENTS = DATA + "/events.jsonl"
 CAL_FILE = "snow_cal.json"
@@ -79,9 +85,14 @@ class Snow:
         if not self.imu.fifo_ok:
             raise OSError("FIFO w IMU nie zbiera danych")
         try:
-            from ble_uart import BLEUART
-            self.ble = BLEUART(C.BLE_NAME)
-            print("Bluetooth: widoczny jako", C.BLE_NAME)
+            if _BLE is not None:                  # obudzony z apki: to samo połączenie zostaje
+                self.ble = _BLE
+                self.ble.just_connected = self.ble.connected()   # od razu hello do apki
+                print("Bluetooth: obudzony z apki")
+            else:
+                from ble_uart import BLEUART
+                self.ble = BLEUART(C.BLE_NAME)
+                print("Bluetooth: widoczny jako", C.BLE_NAME)
         except Exception as e:
             print("Bluetooth nie ruszył:", e)
             self.ble = None
@@ -117,6 +128,7 @@ class Snow:
         self.sync = None                 # wysyłanie zapisanych raportów
         now = time.ticks_ms()
         self.t_info = self.t_live = now
+        self.t_busy = now                # ostatnio: apka połączona albo jazda (do samouśpienia)
         self.raw_end = now
         self.raw_name = ""
         self.raw_n = 0
@@ -415,8 +427,12 @@ class Snow:
                 self.say("Usunięte zapisane raporty (numeracja leci dalej od %d)" % self.seq)
             else:
                 self.say("del raw  albo  del events")
+        elif cmd in ("sleep", "zzz"):
+            self.go_sleep("app")
+        elif cmd == "wake":
+            self.hello()                  # już nie śpi
         elif cmd == "help":
-            self.say("status start stop cal raw<min> raw_off time sync<nr> files del")
+            self.say("status start stop cal raw<min> raw_off time sync<nr> files del sleep")
         else:
             self.say("Nie znam komendy: %s (help)" % c)
 
@@ -451,6 +467,36 @@ class Snow:
         if done:
             self.sync = None
             self.publish({"t": "sync_end", "seq": self.seq})
+
+    # ---------- sen ----------
+    def go_sleep(self, why):
+        """Kończy zjazd i nagrywanie, wysyła co zostało, wyłącza IMU i zasypia (sleep.py)."""
+        now = time.ticks_ms()
+        try:
+            self.det.end_run(now)
+        except Exception:
+            pass
+        for d, store in self.det.out:
+            self.publish(d, store)
+        del self.det.out[:]
+        self.raw_stop(" - usypiam")
+        self.publish({"t": "sleeping", "why": why})
+        print("Snow: zasypiam (%s)" % why)
+        if self.ble:
+            t = time.ticks_ms()
+            while self.ble.queue and time.ticks_diff(time.ticks_ms(), t) < 2000:
+                self.ble.pump()
+                time.sleep_ms(20)
+            time.sleep_ms(300)
+            try:
+                self.ble.ble.active(False)
+            except Exception:
+                pass
+        try:
+            self.imu.power_down()
+        except Exception:
+            pass
+        Z.go(why)
 
     # ---------- pozostałe ----------
     def info(self):
@@ -519,6 +565,10 @@ class Snow:
                 elif time.ticks_diff(now, self.raw_flush) > 5000:
                     self.raw_flush = now
                     self.raw_f.flush()
+            if (ble and ble.connected()) or det.run is not None or det.act != "postoj" or self.raw_f:
+                self.t_busy = now
+            elif C.AUTO_SLEEP_MIN and time.ticks_diff(now, self.t_busy) > C.AUTO_SLEEP_MIN * 60000:
+                self.go_sleep("auto")      # długo leży, a apki nie ma w pobliżu
             if time.ticks_diff(now, self.t_info) > 5000:
                 self.t_info = now
                 self.info()

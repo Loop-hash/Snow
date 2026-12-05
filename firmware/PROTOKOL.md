@@ -10,6 +10,7 @@ Czas: `ms` to zegar Snowa (milisekundy od włączenia). Gdy apka wyśle `time <m
 | `t` | kiedy | pola |
 |---|---|---|
 | `hello` | 0,7 s po połączeniu, powtarzane co 1,5 s (max 10×), aż apka wyśle `time` | `v` wersja, `boot` nr włączenia, `ms`, `seq` ostatni nr raportu, `imu` |
+| `sleeping` | Snow zasypia (`why`: `app` albo `auto`), albo śpiący Snow na chwilę się obudził i pyta apkę (`since` czas zaśnięcia w s, `every` co ile s się budzi) | apka odpowiada `wake` albo `zzz` |
 | `live` | co 1 s | `s` stan (`jazda`/`postoj`/`wyciag`), `e` krawędź [°] (+ palce, − pięty), `g` przeciążenie, `run` nr zjazdu (0 = brak), `rt` czas zjazdu [s], `tn` skręty w zjeździe, opcjonalnie `raw` (min do końca nagrywania surowych danych), `bat` |
 | `state` | zmiana stanu | `s` |
 | `turn` | po każdym skręcie | `s` `T`/`H`, `max` [°], `dur` [s], `c` 0–1 (1 = cięty, 0 = ześlizg), `g` max przeciążenie |
@@ -37,4 +38,13 @@ Czas: `ms` to zegar Snowa (milisekundy od włączenia). Gdy apka wyśle `time <m
 Apka pamięta ostatni odebrany numer `i` i po połączeniu wysyła `sync <ten numer>`. Snow dosyła wtedy wszystko nowsze i kończy komunikatem `sync_end`.
 
 ## Komendy
-`hello`, `status`, `start`, `stop`, `cal`, `raw <min>`, `raw off`, `time <ms>`, `sync <nr>`, `files`, `del raw`, `del events`, `help`
+`hello`, `status`, `start`, `stop`, `cal`, `raw <min>`, `raw off`, `time <ms>`, `sync <nr>`, `files`, `del raw`, `del events`, `sleep` (albo `zzz`), `wake`, `help`
+
+## Sen (sleep.py)
+Głęboki sen bez włącznika. ESP32 we śnie nie słyszy Bluetootha, więc śpiący Snow budzi się na ~2,5 s
+(pierwsza godzina co 20 s, do doby co 60 s, potem co 5 min), nadaje i czeka na apkę.
+Apka połączona w tym oknie dostaje `sleeping` z `since` i odpowiada `wake` (pełny start, to samo połączenie,
+potem zwykłe `hello`) albo `zzz` (od razu śpi dalej). Bez apki: śpi dalej.
+Sam zasypia po `AUTO_SLEEP_MIN` minut (config.py, domyślnie 30), gdy apka nie jest połączona i nie ma jazdy.
+Przed snem IMU jest wyłączane. Przycisk RESET zawsze robi zwykły start. Gdy Snow śpi, port USB znika
+(Thonny go nie widzi): RESET, a potem STOP w Thonny.
