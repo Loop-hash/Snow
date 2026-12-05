@@ -219,7 +219,7 @@ export function createMapa({ toast, rerender, esc, log }) {
         store.setSetting('goryUsuniete', deleted().filter((x) => x !== t.id));
         M.imp = null; await load(); rerender();
         toast(`Gotowe: ${t.name}.${msg}`);
-        if (log) log(`Góra ${t.name}: siatka ${t.step} m, ${t.trees.length / 3} drzew.${msg}`);
+        if (log) log(`Góra ${t.name}: siatka ${t.step} m, ${t.trees.length / 3} drzew.${msg}${I.src === 'gp' ? ' Ułożenie: ' + G.gpOrient.slice(-3).join('; ') : ''}`);
         if (gh()) sync(true);
       } catch (e) { M.imp.step = 'crop'; rerender(); toast('Nie udało się: ' + e.message); }
       return true;
@@ -249,7 +249,7 @@ export function createMapa({ toast, rerender, esc, log }) {
       r.teren = G.terenToJSON(t); r.stats = stats(t); r.thumb = thumb(t, r.objects); r.terenDirty = true; await store.putMountain(r);
       M.forest = null; await load(); rerender();
       toast(t.trees.length ? `Dodano las: ${G.ile(t.trees.length / 3, G.W.tree)}.` : 'NMPT pobrane, ale nie znalazłem drzew w tym obszarze.');
-      if (log) log(`Las ${r.name}: ${t.trees.length / 3} drzew.`);
+      if (log) log(`Las ${r.name}: ${t.trees.length / 3} drzew. Ułożenie: ${G.gpOrient.slice(-3).join('; ')}`);
       if (gh()) sync(true);
     } catch (e) { M.forest = null; rerender(); toast('Las: ' + e.message); if (log) log('Las (NMPT): ' + e.message); }
   }

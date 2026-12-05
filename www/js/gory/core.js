@@ -341,16 +341,16 @@
     nmpt: { url: 'https://mapy.geoportal.gov.pl/wss/service/PZGIK/NMPT/GRID1/WCS/DigitalSurfaceModel', cov: ['DSM_PL-EVRF2007-NH', 'DSM_PL-KRON86-NH'], re: /^DSM/i },
   };
   const gpCov = {}, gpList = {};
-  async function fetchRetry(url, tries = 3) {
+  async function fetchRetry(url, tries = 4) {
     let last;
     for (let k = 0; k < tries; k++) {
       if (k) await sleep(k * 2500);
-      const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null, tm = ctl && setTimeout(() => ctl.abort(), 120000);
+      const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null, tm = ctl && setTimeout(() => ctl.abort(), 180000);
       try {
         const r = await fetch(url, { signal: ctl ? ctl.signal : undefined });
         if (r.ok) return await r.text();
         last = new Error(`Geoportal odpowiedział ${r.status}`); if (r.status < 500 && r.status !== 429) break;
-      } catch (e) { last = new Error(e && e.name === 'AbortError' ? 'Geoportal nie odpowiedział w 2 minuty' : 'brak połączenia z Geoportalem'); last.net = true; }
+      } catch (e) { last = new Error(e && e.name === 'AbortError' ? 'Geoportal nie odpowiedział w 3 minuty' : 'brak połączenia z Geoportalem'); last.net = true; }
       finally { if (tm) clearTimeout(tm); }
     }
     throw last;
@@ -367,7 +367,46 @@
     }
     return gpList[kind];
   }
-  async function gpTile(kind, x0, y0, x1, y1, res) {
+  // Usługi GUGiK potrafią oddać siatkę "na boku": kolumny na północ, wiersze na wschód, xllcorner = northing.
+  // Ustawiamy ją normalnie (wiersz 0 = północ, kolumny na wschód) względem prostokąta, o który prosiliśmy.
+  // ref(x, y): znany teren (NMT) do wyboru ułożenia; bez niego decyduje nagłówek.
+  function orientTile(g, x0, y0, x1, y1, res, ref) {
+    const W = Math.round((x1 - x0) / res), H = Math.round((y1 - y0) / res), N = W * H;
+    if (g.nc * g.nr !== N) return { g, how: 'inny rozmiar' };
+    const d = g.data, near = (a, b) => Math.abs(a - b) < 3 * res + 1;
+    const C = [];   // (wiersz, kolumna) nowej siatki -> indeks w starej
+    if (g.nc === W) {
+      C.push(['zwykłe', (r, c) => r * W + c], ['odwrócone N-S', (r, c) => (H - 1 - r) * W + c], ['odwrócone W-E', (r, c) => r * W + (W - 1 - c)], ['obrócone 180°', (r, c) => (H - 1 - r) * W + (W - 1 - c)]);
+    }
+    if (g.nc === H && g.nr === W) {   // na boku: kolumny = północ, wiersze = wschód
+      C.push(['na boku', (r, c) => (W - 1 - c) * H + (H - 1 - r)], ['na boku A', (r, c) => c * H + (H - 1 - r)], ['na boku B', (r, c) => (W - 1 - c) * H + r], ['na boku C', (r, c) => c * H + r]);
+    }
+    if (!C.length) return { g, how: 'nieznane' };
+    let best = C[0];
+    if (ref && C.length > 1) {
+      let bs = Infinity;
+      for (const cand of C) {
+        const diffs = [];
+        for (let k = 0; k < 600; k++) {
+          const r = Math.floor(((k * 7919) % 1000) / 1000 * H), c = Math.floor(((k * 104729) % 997) / 997 * W), v = d[cand[1](r, c)], z = ref(x0 + (c + 0.5) * res, y1 - (r + 0.5) * res);
+          if (!isNaN(v) && !isNaN(z)) diffs.push(Math.abs(v - z));
+        }
+        if (diffs.length < 50) continue; diffs.sort((a, b) => a - b); const sc = diffs[diffs.length >> 1];
+        if (sc < bs) { bs = sc; best = cand; }
+      }
+    } else {
+      const xs = g.x0 - g.cs / 2, ys = g.y0 - g.cs / 2;
+      if (g.nc !== W || (near(xs, y0) && near(ys, x0) && !near(xs, x0))) best = C.find((c) => c[0] === 'na boku') || C[0];
+    }
+    if (best[0] === 'zwykłe') { g.x0 = x0 + res / 2; g.y0 = y0 + res / 2; g.cs = res; return { g, how: best[0] }; }
+    const out = new Float32Array(N), f = best[1];
+    for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) out[r * W + c] = d[f(r, c)];
+    return { g: { nc: W, nr: H, cs: res, x0: x0 + res / 2, y0: y0 + res / 2, data: out, name: g.name }, how: best[0] };
+  }
+  // czy ta przeglądarka w ogóle dostanie dane z Geoportalu (na stronie blokuje to CORS)
+  async function gpProbe() { try { await fetchRetry(GP.nmt.url + '?SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCapabilities', 1); return true; } catch (e) { return !e.net; } }
+  const gpOrient = [];   // ostatnie decyzje o ułożeniu (do Dziennika)
+  async function gpTile(kind, x0, y0, x1, y1, res, ref) {
     const w = Math.round((x1 - x0) / res), h = Math.round((y1 - y0) / res); let last = null;
     for (const cov of await gpCoverages(kind)) {
       const url = `${GP[kind].url}?SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&FORMAT=image/x-aaigrid&COVERAGE=${encodeURIComponent(cov)}&BBOX=${x0},${y0},${x1},${y1}&CRS=EPSG:2180&RESPONSE_CRS=EPSG:2180&WIDTH=${w}&HEIGHT=${h}`;
@@ -379,13 +418,15 @@
       if (at > 0) txt = txt.slice(at).replace(/^\s+/, '');
       const g = parseAsc(txt, kind + ' ' + cov); let nan = 0; for (let k = 0; k < g.data.length; k++) if (isNaN(g.data[k])) nan++;
       if (nan === g.data.length) { last = new Error('Geoportal nie ma danych dla tego miejsca'); last.empty = true; continue; }
-      gpCov[kind] = cov; return g;
+      gpCov[kind] = cov;
+      const o = orientTile(g, x0, y0, x1, y1, res, ref); gpOrient.push(`${kind}: ${o.how} (nagłówek ${g.nc}×${g.nr}, xll ${Math.round(g.x0)})`); if (gpOrient.length > 20) gpOrient.shift();
+      return o.g;
     }
     throw last || new Error('Geoportal nie odpowiedział');
   }
   // prostokąt [X0, X0+W] × [Y0, Y0+H] w kafelkach po ≤ 1000 px, z zakładką, żeby między kafelkami nie było dziury
-  async function gpGrids(kind, X0, Y0, W, H, res, onProg) {
-    const T = 1000 * res, nx = Math.max(1, Math.ceil(W / T)), ny = Math.max(1, Math.ceil(H / T)), jobs = [], out = [];
+  async function gpGrids(kind, X0, Y0, W, H, res, onProg, ref) {
+    const T = 800 * res, nx = Math.max(1, Math.ceil(W / T)), ny = Math.max(1, Math.ceil(H / T)), jobs = [], out = [];
     const lo = (v) => Math.floor(v / res) * res, hi = (v) => Math.ceil(v / res) * res;
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
       jobs.push([lo(X0 + i * T - 2 * res), lo(Y0 + j * T - 2 * res), hi(Math.min(X0 + W, X0 + (i + 1) * T) + 2 * res), hi(Math.min(Y0 + H, Y0 + (j + 1) * T) + 2 * res)]);
@@ -394,11 +435,11 @@
     const worker = async () => {
       while (jobs.length) {
         const b = jobs.shift();
-        try { out.push(await gpTile(kind, b[0], b[1], b[2], b[3], res)); } catch (e) { if (!e.empty) throw e; empty++; }
+        try { out.push(await gpTile(kind, b[0], b[1], b[2], b[3], res, ref)); } catch (e) { if (!e.empty) throw e; empty++; }
         done++; if (onProg && done < total) onProg(done + 1, total);
       }
     };
-    await Promise.all([worker(), worker()]);
+    await Promise.all(kind === 'nmpt' ? [worker()] : [worker(), worker()]);   // NMPT po jednym: serwer zrywa połączenia przy kilku naraz
     if (!out.length) throw new Error('Geoportal nie ma danych dla tego miejsca');
     return out;
   }
@@ -451,7 +492,7 @@
     const nmt = await gpGrids('nmt', a.x0, a.y0, a.w, a.h, P.rN, (k, n) => say(`Pobieram rzeźbę terenu z Geoportalu ${k}/${n}…`));
     let nmpt = [];
     if (forest) {
-      try { nmpt = await gpGrids('nmpt', a.x0, a.y0, a.w, a.h, P.rP, (k, n) => say(`Pobieram las (NMPT) ${k}/${n}…`)); }
+      try { nmpt = await gpGrids('nmpt', a.x0, a.y0, a.w, a.h, P.rP, (k, n) => say(`Pobieram las (NMPT) ${k}/${n}…`), sampler(nmt)); }
       catch (e) { say('Las się nie pobrał: ' + e.message); nmpt = []; }
     }
     say('Liczę teren i las…'); await sleep(30);
@@ -466,9 +507,9 @@
   // las z NMPT dla istniejącej góry: ten sam teren, nowe drzewa
   async function gpForest(t, onMsg) {
     const P = gpPlan(t.w, t.h, true);
-    const nmpt = await gpGrids('nmpt', t.x0, t.y0, t.w, t.h, P.rP, (k, n) => { if (onMsg) onMsg(`Pobieram las (NMPT) ${k}/${n}…`); });
+    const ref = [demGrid(t)], nmpt = await gpGrids('nmpt', t.x0, t.y0, t.w, t.h, P.rP, (k, n) => { if (onMsg) onMsg(`Pobieram las (NMPT) ${k}/${n}…`); }, sampler(ref));
     if (onMsg) onMsg('Liczę drzewa…'); await sleep(30);
-    const t2 = buildTerrain([demGrid(t)], nmpt, t.name, t.x0, t.y0, t.w, t.h, P.rP);
+    const t2 = buildTerrain(ref, nmpt, t.name, t.x0, t.y0, t.w, t.h, P.rP);
     return Object.assign({}, t, { trees: t2.trees, ts: t2.ts, th: t2.th });
   }
   // ośrodki narciarskie w okolicy punktu: nazwane obszary narciarskie z OSM i skupiska wyciągów, które do żadnego nie należą
@@ -608,6 +649,6 @@
   const objectsDoc = (t, objects, updatedAt, by) => ({ v: 1, id: t.id, name: t.name, objects, updatedAt: updatedAt || Date.now(), by: by || 'snow' });
 
   const api = { clamp, ile, W, slug, uid, b64ToBuf, bufToB64, utf8ToB64, b64ToUtf8, GEO, hAt, finish, terenToJSON, terenFrom, packJSON, packFrom,
-    parseAsc, sampler, extent, overview, gridStep, buildTerrain, LIFT, ROAD, roadKind, bboxWGS, overpassQuery, ovArea, fetchOSM, projOSM, clipRuns, joinLines, osmToObjects, freshOSM, drawOSM, fitSlope, cropUI, gpGrids, gpPlan, gpPreview, gpBuild, findPlace, placeArea, widerArea, cropArea, findResorts, resortsFrom, unionPlace, demGrid, gpForest, GitHub, objectsDoc };
+    parseAsc, sampler, extent, overview, gridStep, buildTerrain, LIFT, ROAD, roadKind, bboxWGS, overpassQuery, ovArea, fetchOSM, projOSM, clipRuns, joinLines, osmToObjects, freshOSM, drawOSM, fitSlope, cropUI, gpGrids, gpPlan, gpPreview, gpBuild, findPlace, placeArea, widerArea, cropArea, findResorts, resortsFrom, unionPlace, demGrid, gpForest, orientTile, gpOrient, gpProbe, GitHub, objectsDoc };
   (typeof window !== 'undefined' ? window : globalThis).SnowGory = api;
 })();

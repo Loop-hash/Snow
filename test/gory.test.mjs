@@ -83,9 +83,15 @@ console.log('gory: OK', { drzew: nT, krok: t.step });
     }
     const [x0, y0, x1, y1] = u.searchParams.get('BBOX').split(',').map(Number), w = +u.searchParams.get('WIDTH'), h = +u.searchParams.get('HEIGHT'), cs = (x1 - x0) / w;
     assert.ok(Math.abs(cs - (y1 - y0) / h) < 1e-9, 'kwadratowe komórki'); assert.ok(w <= 1010 && h <= 1010, 'kafelek ≤ 1000 px: ' + w + '×' + h);
-    const surf = /NMPT/.test(u.pathname);
-    let t = `ncols ${w}\nnrows ${h}\nxllcorner ${x0}\nyllcorner ${y0}\ncellsize ${cs}\nNODATA_value -9999\n`;
-    for (let r = 0; r < h; r++) { const row = []; for (let c = 0; c < w; c++) { const x = x0 + (c + 0.5) * cs, y = y1 - (r + 0.5) * cs; row.push((Z(x, y) + (surf && (Math.round(x / 9) + Math.round(y / 9)) % 3 === 0 ? 15 : 0)).toFixed(2)); } t += row.join(' ') + '\n'; }
+    const surf = /NMPT/.test(u.pathname), val = (x, y) => (Z(x, y) + (surf && (Math.round(x / 9) + Math.round(y / 9)) % 3 === 0 ? 15 : 0)).toFixed(2);
+    let t;
+    if (!surf) {
+      t = `ncols ${w}\nnrows ${h}\nxllcorner ${x0}\nyllcorner ${y0}\ncellsize ${cs}\nNODATA_value -9999\n`;
+      for (let r = 0; r < h; r++) { const row = []; for (let c = 0; c < w; c++) row.push(val(x0 + (c + 0.5) * cs, y1 - (r + 0.5) * cs)); t += row.join(' ') + '\n'; }
+    } else {   // jak prawdziwe NMPT: na boku (kolumny = północ, wiersze = wschód od wschodu), xllcorner = northing
+      t = `ncols ${h}\nnrows ${w}\nxllcorner ${y0}\nyllcorner ${x0}\ncellsize ${cs}\nNODATA_value -9999\n`;
+      for (let r = 0; r < w; r++) { const row = []; for (let c = 0; c < h; c++) row.push(val(x0 + (w - 1 - r + 0.5) * cs, y0 + (c + 0.5) * cs)); t += row.join(' ') + '\n'; }
+    }
     if (surf) t = `--wcs\r\nContent-Type: text/xml\r\nContent-ID: wcs.xml\r\n\r\n<gml:RectifiedGridCoverage><gml:name>x</gml:name></gml:RectifiedGridCoverage>\r\n--wcs\r\nContent-Type: image/x-aaigrid\r\nContent-Transfer-Encoding: binary\r\nContent-ID: coverage/out.asc\r\n\r\n${t.replace(/\n/g, '\r\n')}--wcs--\r\n`;
     return { ok: true, status: 200, text: async () => t };
   };
@@ -116,6 +122,13 @@ console.log('gory: OK', { drzew: nT, krok: t.step });
   assert.ok(a.w >= 2500 && a.w < 4000 && a.h >= 2500, JSON.stringify(a));
   assert.throws(() => G.placeArea({ lat: 48.2, lon: 16.37 }), /poza Polską/);
   const a2 = G.placeArea({ lat: 49.567, lon: 19.79 }); assert.equal(a2.w, 5000);
+  assert.ok(G.gpOrient.some((x) => /^nmpt: na boku/.test(x)), 'NMPT obrócone: ' + G.gpOrient.join(' | '));
+  assert.ok(G.gpOrient.some((x) => /^nmt: zwykłe/.test(x)));
+  // bez terenu odniesienia: decyduje nagłówek (kafelek kwadratowy)
+  { const g = { nc: 4, nr: 4, cs: 1, x0: 200.5, y0: 100.5, data: Float32Array.from({ length: 16 }, (_, k) => k), name: 't' };
+    const o = G.orientTile(g, 100, 200, 104, 204, 1); assert.equal(o.how, 'na boku'); assert.equal(o.g.x0, 100.5);
+    // komórka NW nowej siatki (wiersz 0, kol. 0) = wschód 0, północ 3 -> stary wiersz W-1-0=3, stara kolumna 3
+    assert.equal(o.g.data[0], 15); assert.equal(o.g.data[3], 3); }
   console.log('geoportal: OK', { kafelki: grids.length, maxBlad: +worst.toFixed(3), drzew: t.trees.length / 3 });
 }
 

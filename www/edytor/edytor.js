@@ -808,6 +808,11 @@ function importDialog() {
     b.disabled = false;
   };
   $('gfind').onclick = gfind; $('gq').onkeydown = (e) => { if (e.key === 'Enter') gfind(); };
+  G.gpProbe().then((ok) => {
+    if (ok || !$('gplaces')) return;
+    $('gfind').disabled = true; $('gq').disabled = true;
+    $('gplaces').innerHTML = '<p class="warn">Ta przeglądarka nie może pobierać danych z Geoportalu: serwer GUGiK nie pozwala na to stronom internetowym (CORS) albo nie ma internetu. Zaimportuj górę w apce na telefonie, a tutaj pojawi się sama po synchronizacji. Pliki .asc niżej działają normalnie.</p>';
+  });
   $('fpack').onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
     try { const pk = G.packFrom(JSON.parse(await f.text())); closeModal(); if (saveT) await saveGH(); await freeId(pk.teren); openMountain(pk.teren, pk.objects, { isNew: true }); toast('Wczytano ' + pk.teren.name + '.'); }

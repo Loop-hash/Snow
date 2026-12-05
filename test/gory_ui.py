@@ -80,7 +80,11 @@ def geoportal(route):
     if surf:
         A = A + np.where(((np.abs(XX - X0 - 90) < 40) | (np.abs(XX - X0 - 340) < 40)) & ((np.round(XX / 7) + np.round(YY / 7)) % 2 == 0), 18, 0)
     A = np.where((XX < X0 - 3000) | (YY > Y0 + 4000), -9999, A)   # kawałek bez danych, jak granica kraju
-    import io; b = io.StringIO(); b.write(f"ncols {w}\nnrows {h}\nxllcorner {x0}\nyllcorner {y0}\ncellsize {cs}\nNODATA_value -9999\n"); np.savetxt(b, A, fmt='%.2f')
+    import io; b = io.StringIO()
+    if surf:   # na boku, jak prawdziwe NMPT: kolumny = północ, wiersze = wschód (od wschodu), xllcorner = northing
+        b.write(f"ncols {h}\nnrows {w}\nxllcorner {y0}\nyllcorner {x0}\ncellsize {cs}\nNODATA_value -9999\n"); np.savetxt(b, A[::-1, ::-1].T, fmt='%.2f')
+    else:
+        b.write(f"ncols {w}\nnrows {h}\nxllcorner {x0}\nyllcorner {y0}\ncellsize {cs}\nNODATA_value -9999\n"); np.savetxt(b, A, fmt='%.2f')
     body = b.getvalue()
     if surf:   # jak prawdziwa usługa NMPT: multipart/related z opisem GML i danymi ASC
         body = '--wcs\r\nContent-Type: text/xml\r\n\r\n<gml:RectifiedGridCoverage/>\r\n--wcs\r\nContent-Type: image/x-aaigrid\r\nContent-ID: coverage/out.asc\r\n\r\n' + body + '\r\n--wcs--\r\n'
