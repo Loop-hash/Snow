@@ -12,6 +12,7 @@
 #   sync 0          - wyślij zapisane raporty o numerze większym niż 0
 #   files           - pliki w pamięci,  del raw / del events - usuń
 #   sleep           - uśpij (budzi się na "wake" z apki albo przyciskiem RESET), opis w sleep.py
+#   fw ...          - wgrywanie firmware'u z apki, opis w ota.py
 #   help
 
 # Najpierw sen: po krótkiej pobudce ze snu Snow tylko nasłuchuje apki i zasypia z powrotem,
@@ -25,13 +26,15 @@ import math
 import struct
 import json
 import sys
+import machine
 from machine import Pin, I2C
 import config as C
 from lsm6ds3 import LSM6DS3, ODR, ACC_SCALE, GYRO_SCALE
 from tracker import Tracker
 from detect import Detector
 
-VERSION = "0.4"
+VERSION = "0.5"
+AUTO_MIN = getattr(C, "AUTO_SLEEP_MIN", 30)   # config.py nie przychodzi z apki, więc nowe ustawienia mają domyślne
 DATA = "data"
 EVENTS = DATA + "/events.jsonl"
 CAL_FILE = "snow_cal.json"
@@ -109,6 +112,15 @@ class Snow:
             pass
         self.boot += 1
         self.save_state()
+        self.ota = None
+        try:
+            with open("fw.json") as f:
+                self.fw = json.load(f).get("hash")
+        except Exception:
+            self.fw = None                         # wgrany kablem
+        self.trial = exists("fw_trial")            # nowy firmware z apki, na próbę (ota.py, boot.py)
+        self.wdt = machine.WDT(timeout=60000) if self.trial else None
+        self.t_start = time.ticks_ms()
 
         self.buf = bytearray(MAXN * SAMPLE)
         self.bmv = memoryview(self.buf)
@@ -297,7 +309,7 @@ class Snow:
 
     def hello(self):
         self.publish({"t": "hello", "v": VERSION, "boot": self.boot, "ms": time.ticks_ms(),
-                      "seq": self.seq, "imu": self.imu.chip})
+                      "seq": self.seq, "imu": self.imu.chip, "fw": self.fw})
 
     # ---------- surowe dane ----------
     def raw_start(self, minutes):
@@ -427,12 +439,14 @@ class Snow:
                 self.say("Usunięte zapisane raporty (numeracja leci dalej od %d)" % self.seq)
             else:
                 self.say("del raw  albo  del events")
+        elif cmd == "fw":
+            self.fw_cmd(p[1:])
         elif cmd in ("sleep", "zzz"):
             self.go_sleep("app")
         elif cmd == "wake":
             self.hello()                  # już nie śpi
         elif cmd == "help":
-            self.say("status start stop cal raw<min> raw_off time sync<nr> files del sleep")
+            self.say("status start stop cal raw<min> raw_off time sync<nr> files del sleep fw")
         else:
             self.say("Nie znam komendy: %s (help)" % c)
 
@@ -468,6 +482,38 @@ class Snow:
             self.sync = None
             self.publish({"t": "sync_end", "seq": self.seq})
 
+    # ---------- firmware z apki ----------
+    def fw_cmd(self, p):
+        if self.ota is None:
+            import ota
+            self.ota = ota.OTA()
+            self.info()
+        try:
+            res = self.ota.command(p, self.free)
+        except Exception as e:
+            res = {"t": "fw", "err": "błąd w Snow: %s" % e}
+        if res:
+            self.publish(res)
+        if res and res.get("ok") == "commit":
+            print("Nowy firmware wgrany - restart")
+            self.raw_stop(" - nowy firmware")
+            t = time.ticks_ms()
+            while self.ble and self.ble.queue and time.ticks_diff(time.ticks_ms(), t) < 2000:
+                self.ble.pump()
+                time.sleep_ms(20)
+            time.sleep_ms(400)
+            machine.reset()
+
+    def trial_done(self):
+        """Nowy firmware chodzi bez błędu: koniec próby (boot.py już nic nie przywróci)."""
+        if self.trial:
+            self.trial = False
+            try:
+                os.remove("fw_trial")
+            except OSError:
+                pass
+            self.say("Nowy firmware %s działa" % VERSION)
+
     # ---------- sen ----------
     def go_sleep(self, why):
         """Kończy zjazd i nagrywanie, wysyła co zostało, wyłącza IMU i zasypia (sleep.py)."""
@@ -480,6 +526,7 @@ class Snow:
             self.publish(d, store)
         del self.det.out[:]
         self.raw_stop(" - usypiam")
+        self.trial_done()
         self.publish({"t": "sleeping", "why": why})
         print("Snow: zasypiam (%s)" % why)
         if self.ble:
@@ -517,6 +564,10 @@ class Snow:
     def loop(self):
         imu, tr, det, ble = self.imu, self.tr, self.det, self.ble
         while True:
+            if self.wdt:
+                self.wdt.feed()
+                if self.trial and time.ticks_diff(time.ticks_ms(), self.t_start) > 20000:
+                    self.trial_done()
             k = imu.read_fifo(self.buf, MAXN)
             while k:
                 tr.process(self.buf, k)
@@ -567,7 +618,7 @@ class Snow:
                     self.raw_f.flush()
             if (ble and ble.connected()) or det.run is not None or det.act != "postoj" or self.raw_f:
                 self.t_busy = now
-            elif C.AUTO_SLEEP_MIN and time.ticks_diff(now, self.t_busy) > C.AUTO_SLEEP_MIN * 60000:
+            elif AUTO_MIN and time.ticks_diff(now, self.t_busy) > AUTO_MIN * 60000:
                 self.go_sleep("auto")      # długo leży, a apki nie ma w pobliżu
             if time.ticks_diff(now, self.t_info) > 5000:
                 self.t_info = now
@@ -600,6 +651,9 @@ def run():
                     time.sleep_ms(20)
             except Exception:
                 pass
+        if exists("fw_trial"):         # nowy firmware z apki się wysypał: restart, boot.py policzy próbę
+            time.sleep_ms(500)
+            machine.reset()
     finally:
         if s is not None and s.raw_f:
             try:

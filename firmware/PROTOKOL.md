@@ -38,7 +38,7 @@ Czas: `ms` to zegar Snowa (milisekundy od włączenia). Gdy apka wyśle `time <m
 Apka pamięta ostatni odebrany numer `i` i po połączeniu wysyła `sync <ten numer>`. Snow dosyła wtedy wszystko nowsze i kończy komunikatem `sync_end`.
 
 ## Komendy
-`hello`, `status`, `start`, `stop`, `cal`, `raw <min>`, `raw off`, `time <ms>`, `sync <nr>`, `files`, `del raw`, `del events`, `sleep` (albo `zzz`), `wake`, `help`
+`hello`, `status`, `start`, `stop`, `cal`, `raw <min>`, `raw off`, `time <ms>`, `sync <nr>`, `files`, `del raw`, `del events`, `sleep` (albo `zzz`), `wake`, `fw ...`, `help`
 
 ## Sen (sleep.py)
 Głęboki sen bez włącznika. ESP32 we śnie nie słyszy Bluetootha, więc śpiący Snow budzi się na ~2,5 s
@@ -48,3 +48,12 @@ potem zwykłe `hello`) albo `zzz` (od razu śpi dalej). Bez apki: śpi dalej.
 Sam zasypia po `AUTO_SLEEP_MIN` minut (config.py, domyślnie 30), gdy apka nie jest połączona i nie ma jazdy.
 Przed snem IMU jest wyłączane. Przycisk RESET zawsze robi zwykły start. Gdy Snow śpi, port USB znika
 (Thonny go nie widzi): RESET, a potem STOP w Thonny.
+
+## Firmware z apki (ota.py)
+Apka wozi firmware (www/fw, robi go `tools/fw_bundle.mjs` z firmware/xiao bez boot.py, config.py i testów)
+i wgrywa go przez Bluetooth: `fw begin <plik> <rozmiar> <crc32 hex>`, `fw w <base64 do 150 B>`, `fw end`,
+na końcu `fw commit <hash paczki>`. Odpowiedzi `{"t":"fw","ok":"begin|file|commit|abort"}` albo `{"t":"fw","err":...}`.
+Po `commit` Snow podmienia pliki (stare do `fw_old/`) i robi restart. `hello` ma pole `fw` (hash wgranej paczki,
+`null` = wgrany kablem; brak pola = firmware sprzed 0.5, bez aktualizacji z apki).
+Nowy kod startuje na próbę: boot.py liczy starty i włącza watchdog (60 s), main.py kończy próbę po 20 s pracy
+albo przy zaśnięciu. Po 3 nieudanych startach boot.py przywraca `fw_old/` i restartuje.

@@ -3,3 +3,6 @@ node_modules/
 www/build.json
 www/vendor/*.map
 __pycache__/
+
+# paczka firmware'u dla apki (robi ją npm run bundle)
+www/fw/

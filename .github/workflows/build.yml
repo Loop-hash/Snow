@@ -3,14 +3,15 @@ name: Zbuduj APK
 # Każdy push na main buduje apkę Snow i wystawia ją jako wydanie "latest".
 # Telefon sprawdza to wydanie: gdy część androidowa się nie zmieniła (odcisk "native"),
 # pobiera samą stronę (snow-www.zip), w przeciwnym razie całe Snow.apk.
-# Zmiany tylko w firmware/ (kod na XIAO) nie budują apki.
+# Zmiany w firmware/xiao też budują apkę: apka wozi firmware i wgrywa go do Snowa przez Bluetooth.
+# Nie budują: symulator, skrypty na PC i opisy.
 
 on:
   push:
     branches: [main]
     paths-ignore:
-      - 'firmware/**'
-      - 'tools/**'
+      - 'firmware/sim/**'
+      - 'firmware/pc/**'
       - '**.md'
   workflow_dispatch:
 
@@ -49,7 +50,7 @@ jobs:
           (cd www && zip -qrX ../snow-www.zip .)
           ls -la snow-www.zip
           # to samo sprawdza UpdaterPlugin.applyWeb w telefonie
-          unzip -l snow-www.zip | grep -qE ' index\.html$' && unzip -l snow-www.zip | grep -qE ' js/app\.js$'
+          unzip -l snow-www.zip | grep -qE ' index\.html$' && unzip -l snow-www.zip | grep -qE ' js/app\.js$' && unzip -l snow-www.zip | grep -qE ' fw/manifest\.json$'
 
       - name: Stały klucz podpisu (aktualizacje bez odinstalowywania)
         run: |

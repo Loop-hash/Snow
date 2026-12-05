@@ -9,6 +9,7 @@ import { Coach } from './coach.js';
 import * as ch from './charts.js';
 import { isNative, hasUpdater, currentBuild, checkUpdate, applyUpdate, markStarted, openInstallSettings, RELEASE_PAGE } from './updater.js';
 import { createMapa, EDITOR_URL } from './gory/mapa.js';
+import * as fw from './fw.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -55,6 +56,53 @@ function wakeSnow() {
     setSleep('asleep');
     toast('Snow się nie odzywa. Jest w zasięgu? Jeśli tak, wciśnij RESET na urządzeniu.');
   }, (S.sleepEvery + 60) * 1000);
+}
+// firmware z apki (fw.js)
+S.fwBundle = null;
+S.fwBusy = null;          // { file, k, n, pct } w trakcie wgrywania
+let fwWait = null;
+function fwExpect(ok, ms = 15000) {
+  return new Promise((res, rej) => {
+    const t = setTimeout(() => { fwWait = null; rej(new Error('Snow nie odpowiada')); }, ms);
+    fwWait = { ok, res: (d) => { clearTimeout(t); fwWait = null; res(d); }, rej: (e) => { clearTimeout(t); fwWait = null; rej(e); } };
+  });
+}
+async function flashSnow() {
+  if (S.fwBusy) return;
+  S.fwBusy = { file: '', k: 0, n: 0, pct: 0 }; render();
+  let last = 0;
+  try {
+    const m = await fw.flash({
+      send: (c) => link.send(c), expect: fwExpect,
+      onProgress: (p) => { S.fwBusy = p; const now = Date.now(); if (now - last > 250) { last = now; updFw(); } },
+    });
+    log(`Firmware ${m.version} wgrany, Snow się restartuje`);
+    toast(`Wgrane. Snow się restartuje z firmware ${m.version}…`);
+  } catch (e) {
+    log('Firmware: ' + e.message); toast('Nie wgrano firmware: ' + e.message);
+  }
+  S.fwBusy = null; render();
+}
+function updFw() {
+  const p = S.fwBusy, t = document.getElementById('fwText'), b = document.getElementById('fwBar');
+  if (!p) return;
+  if (t) t.textContent = p.n ? `Wysyłam ${p.file} (${p.k}/${p.n}) · ${p.pct}%` : 'Przygotowuję…';
+  if (b) b.style.width = p.pct + '%';
+}
+function fwCard() {
+  const B = S.fwBundle, h = S.hello, on = S.link === 'connected' && !S.sleep;
+  if (!B) return '';
+  const can = h && 'fw' in h, same = can && h.fw === B.hash;
+  let body;
+  if (S.fwBusy) body = `<div class="upd"><div id="fwText">Przygotowuję…</div><div class="bar"><i id="fwBar"></i></div><p class="dim">Nie zamykaj apki i trzymaj telefon przy Snowie.</p></div>`;
+  else if (!on) body = '<p class="dim">Połącz Snow, żeby sprawdzić i wgrać firmware.</p>';
+  else if (!can) body = `<p class="dim">Ten Snow ma firmware sprzed aktualizacji z apki (${esc(h ? h.v : '?')}). Wgraj go jeszcze raz kablem przez Thonny (pliki z repo, w tym boot.py i ota.py). Potem już tylko stąd.</p>`;
+  else body = `<p class="dim">${same ? 'Snow ma firmware z tej apki.' : 'W apce jest inny firmware niż w Snowie.'} Wgrywanie trwa około pół minuty, potem Snow sam się restartuje. Gdyby nowy kod nie wstał, Snow wróci do poprzedniego.</p>
+      <div class="btns"><button class="btn ${same ? 'ghost' : 'lime'}" data-act="fw-flash">${same ? 'Wgraj ponownie' : `Wgraj firmware ${esc(B.version)}`}</button></div>`;
+  return `<section class="card set"><span class="h">Firmware Snowa</span>
+      <div class="kv"><span>W apce</span><b>${esc(B.version)} · ${esc(B.hash)}</b></div>
+      ${h ? `<div class="kv"><span>W Snowie</span><b>${esc(h.v)}${can ? ' · ' + esc(h.fw || 'wgrany kablem') : ''}</b></div>` : ''}
+      ${body}</section>`;
 }
 async function sleepSnow() {
   if (!(await link.send('sleep'))) return toast('Snow nie jest połączony');
@@ -119,6 +167,7 @@ async function onMessage(d) {
         store.setSetting('lastSeq', 0);
       }
       log(`Snow ${d.v}, włączenie ${d.boot}, raportów ${d.seq}`);
+      if (S.view === 'settings') render();
       await link.send('time ' + Date.now());
       await link.send('sync ' + lastSeq);
       break;
@@ -154,6 +203,10 @@ async function onMessage(d) {
       break;
     case 'sync_end':
       log(`Raporty aktualne (ostatni nr ${d.seq})`);
+      break;
+    case 'fw':
+      if (fwWait) { if (d.err) fwWait.rej(new Error(d.err)); else if (d.ok === fwWait.ok) fwWait.res(d); }
+      else if (d.err) log('Firmware: ' + d.err);
       break;
     case 'sleeping':
       if (d.since != null) {          // śpiący Snow na chwilę się obudził i pyta: wstawać?
@@ -459,6 +512,7 @@ function settingsView() {
         : S.sleep ? `<p class="dim">Śpi i co ${S.sleepEvery < 60 ? S.sleepEvery + ' s' : Math.round(S.sleepEvery / 60) + ' min'} na chwilę nasłuchuje apki. Przycisk RESET na urządzeniu budzi go od razu.</p><div class="btns"><button class="btn lime" data-act="snow-wake">Obudź</button></div>`
         : on ? '<p class="dim">Uśpiony Snow prawie nie zużywa baterii. Sam też zaśnie po 30 min leżenia bez apki.</p><div class="btns"><button class="btn" data-act="snow-sleep">Uśpij</button></div>' : ''}
     </section>
+    ${fwCard()}
     <section class="card set">
       <span class="h">Kalibracja</span>
       <p class="dim">Połóż deskę płasko, dotknij i nie ruszaj jej przez 5 s. Rób to po przyklejeniu Snowa albo po zmianie miejsca.</p>
@@ -505,6 +559,7 @@ function render() {
   if (S.view === 'day') updateLive();
   if (S.view === 'map') mapa.afterRender();
   if (S.view === 'settings') {
+    if (S.fwBusy) updFw();
     currentBuild().then((b) => {
       const a = $('#about');
       if (a) a.innerHTML = `Snow · ${b.build ? '0.1.' + b.build : 'wersja deweloperska'}${b.sha ? ' · ' + esc(b.sha) : ''}<br>Kod: <a href="https://github.com/Loop-hash/snow" target="_blank">github.com/Loop-hash/snow</a>`;
@@ -556,6 +611,7 @@ async function onAct(el) {
   }
   if (a === 'pair') return doPair();
   if (a === 'snow-sleep') return sleepSnow();
+  if (a === 'fw-flash') return flashSnow();
   if (a === 'snow-wake') return wakeSnow();
   if (a === 'forget') {
     await link.forget();
@@ -688,6 +744,7 @@ async function boot() {
     }
   }, 1000);
   await link.init();
+  S.fwBundle = await fw.bundle();
   if (S.sleep === 'waking') S.sleep = 'asleep';      // budzenie przerwane zamknięciem apki
   if (link.deviceId) link.start();
   else if (hasBle()) S.link = 'nodevice';
@@ -697,5 +754,5 @@ async function boot() {
 }
 
 boot();
-window.__snow = { S, link, onMessage };   // do testów
+window.__snow = { S, link, onMessage, flashSnow };   // do testów
 void RELEASE_PAGE;

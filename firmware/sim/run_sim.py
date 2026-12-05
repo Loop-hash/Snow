@@ -3,7 +3,8 @@ XIAO (wirtualny zegar), udawanym LSM6DS3 (FIFO, wzór) i Bluetooth (telefon).
 Scenariusz: dzień na stoku - zjazd z carvingiem i skokiem 180, postój, orczyk,
 zjazd ześlizgami zakończony wywrotką.
 Scenariusz S: sen i budzenie z apki (sleep, pobudki co 20 s, zzz, wake, samouśpienie).
-Użycie: python run_sim.py <A|B|S> <katalog_wyj>"""
+Scenariusz F: firmware z apki przez Bluetooth (udane wgranie, potem zepsute i powrót do starego).
+Użycie: python run_sim.py <A|B|S|F> <katalog_wyj>"""
 import sys, os, io, math, random, struct, types, time, traceback, shutil, json
 
 SCEN = sys.argv[1]
@@ -18,8 +19,9 @@ CFG = dict(
     A=dict(rollback=True, swap=False, odr=103.0),
     B=dict(rollback=False, swap=True, odr=104.6),
     S=dict(rollback=True, swap=False, odr=104.0),
+    F=dict(rollback=True, swap=False, odr=104.0),
 )[SCEN]
-END = 226.0 if SCEN != "S" else 400.0
+END = 226.0 if SCEN in "AB" else 1000.0
 
 
 class Clock:
@@ -61,7 +63,7 @@ def carve(t, t0, amp, f, yaw):
 
 def motion(t):
     """(phi [°], phi' [°/s], obrót wokół pionu [°/s], siła właściwa [g] lub None, szum akcel [g], szum żyro)"""
-    if SCEN == "S":
+    if SCEN in "SF":
         return 0, 0, 0, None, 0.003, 0.15                  # leży na biurku
     if 15 <= t < 35:                                   # zjazd 1: carving 40°
         phi, dphi, yaw = carve(t, 15, 40, 0.35, 40)
@@ -226,9 +228,27 @@ def deepsleep(ms=0):
     raise DeepSleep(ms)
 
 
+class Reset(BaseException):
+    pass
+
+
+def reset():
+    raise Reset()
+
+
+class WDT:
+    made = []
+
+    def __init__(self, timeout=0):
+        WDT.made.append(round(clk.t, 2))
+
+    def feed(self):
+        pass
+
+
 machine = types.ModuleType("machine")
 machine.Pin, machine.I2C, machine.SoftI2C = Pin, I2C, I2C
-machine.RTC, machine.deepsleep = RTC, deepsleep
+machine.RTC, machine.deepsleep, machine.reset, machine.WDT = RTC, deepsleep, reset, WDT
 machine.PWRON_RESET, machine.DEEPSLEEP_RESET = 1, 4
 machine.reset_cause = lambda: _reset[0]
 sys.modules["machine"] = machine
@@ -332,11 +352,99 @@ class Tee:
 
 
 sys.stdout = Tee()
-if SCEN != "S":
+if SCEN in "AB":
     try:
         import main  # noqa (uruchamia run())
     finally:
         sys.stdout = real_stdout
+elif SCEN == "F":
+    import zlib, base64, glob, importlib
+    sys.dont_write_bytecode = True
+    for f in glob.glob(os.path.join(XIAO, "*.py")):          # Snow ma swoje pliki w katalogu symulacji
+        shutil.copy(f, OUT)
+    sys.path[0] = OUT
+    LOG = []
+    MODS = ("boot", "main", "sleep", "ble_uart", "ota", "tracker", "detect", "lsm6ds3", "config", "nowy")
+
+    def boot(label, evs):
+        for m in MODS:
+            sys.modules.pop(m, None)
+        importlib.invalidate_caches()
+        PHONE.clear(); _rx[0] = ""
+        BLE.inst = None
+        t0 = clk.t
+        events[:] = [(t0 + dt, f) for dt, f in evs]
+        try:
+            import boot  # noqa
+            import main  # noqa
+            how = "koniec"
+        except Reset:
+            how = "restart"
+        except DeepSleep:
+            how = "sen"
+        except KeyboardInterrupt:
+            how = "koniec symulacji"
+        except Exception as e:                       # na XIAO: konsola, a po minucie watchdog
+            advance(60)
+            how = "wysypany (%s), watchdog" % type(e).__name__
+        lines = [json.loads(l) for _, l in PHONE]
+        ts = [d.get("t") for d in lines]
+        LOG.append((label, round(t0, 1), round(clk.t - t0, 1), how, " ".join(t for i, t in enumerate(ts) if t != "live" or (i and ts[i - 1] != "live"))))
+        return how, lines
+
+    def answer_hello():
+        def f():
+            if any('"hello"' in l for _, l in PHONE):
+                write("time 1764590000000")()
+            else:
+                events.append((clk.t + 0.3, f))
+        return f
+
+    def ota(files, h, at):
+        """Telefon jak apka: begin / w (po 150 B base64) / end dla każdego pliku, potem commit."""
+        evs, t = [], at
+        for name, data in files.items():
+            evs.append((t, write("fw begin %s %d %08x" % (name, len(data), zlib.crc32(data))))); t += 0.05
+            for i in range(0, len(data), 150):
+                evs.append((t, write("fw w " + base64.b64encode(data[i:i + 150]).decode()))); t += 0.03
+            evs.append((t, write("fw end"))); t += 0.05
+        evs.append((t, write("fw commit " + h)))
+        return evs
+
+    good = open(os.path.join(OUT, "tracker.py"), "rb").read() + b"\n# wersja z apki\n"
+    bad = b"raise RuntimeError('zepsuty tracker')\n" + good
+    # 1. zwykły start, apka wgrywa poprawiony tracker.py i nowy plik
+    how1, l1 = boot("wgranie z apki", [(3.0, connect(185)), (3.3, answer_hello())] +
+                    ota({"tracker.py": good, "nowy.py": b"X = 1\n"}, "aaaa1111", 6.0))
+    # 2. restart po wgraniu: próba, po 20 s koniec próby
+    how2, l2 = boot("start na próbę", [(3.0, connect(185)), (3.3, answer_hello()), (30.0, write("sleep"))])
+    trial_after_ok = os.path.exists("fw_trial")
+    # 3. wgranie zepsutego tracker.py
+    how3, l3 = boot("zepsute wgranie", [(3.0, connect(185)), (3.3, answer_hello())] + ota({"tracker.py": bad}, "bbbb2222", 6.0))
+    # 4-7. zepsuty kod nie wstaje: 3 próby, potem boot.py przywraca poprzedni i restartuje
+    hows = [boot("próba %d" % k, [])[0] for k in (1, 2, 3, 4)]
+    # 8. po przywróceniu działa poprzednia wersja (z apki, aaaa1111)
+    how8, l8 = boot("po przywróceniu", [(3.0, connect(185)), (3.3, answer_hello()), (8.0, write("sleep"))])
+    sys.stdout = real_stdout
+    for r in LOG:
+        print("%-18s t=%6.1f  trwało %5.1f s  -> %-34s do telefonu: %s" % r)
+    fwr = [d for d in l1 if d.get("t") == "fw"]
+    hello2 = [d for d in l2 if d.get("t") == "hello"]
+    hello8 = [d for d in l8 if d.get("t") == "hello"]
+    tr = open("tracker.py", "rb").read()
+    print("odpowiedzi fw:", [d.get("ok") or d.get("err") for d in fwr])
+    print("hello po wgraniu fw=%s, po przywróceniu fw=%s; tracker z apki: %s; nowy.py: %s; watchdog: %d razy" % (
+        hello2 and hello2[0].get("fw"), hello8 and hello8[0].get("fw"), tr.endswith(b"# wersja z apki\n"), os.path.exists("nowy.py"), len(WDT.made)))
+    ok = (how1 == "restart" and [d.get("ok") for d in fwr] == ["begin", "file", "begin", "file", "commit"]
+          and hello2 and hello2[0].get("fw") == "aaaa1111" and not trial_after_ok
+          and any(d.get("t") == "msg" and "dzia" in d.get("msg", "") for d in l2)
+          and how3 == "restart" and all("watchdog" in h for h in hows[:3]) and hows[3] == "restart"
+          and how8 == "sen" and hello8 and hello8[0].get("fw") == "aaaa1111"
+          and tr.endswith(b"# wersja z apki\n") and not tr.startswith(b"raise") and not os.path.exists("fw_trial")
+          and os.path.exists("nowy.py"))
+    print("FIRMWARE Z APKI:", "OK" if ok else "BŁĄD")
+    open("console.txt", "w").write(out.getvalue())
+    sys.exit(0 if ok else 1)
 else:
     import config
     config.AUTO_SLEEP_MIN = 0.5            # samouśpienie po 30 s (zamiast 30 min), żeby symulacja była krótka
