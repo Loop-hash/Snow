@@ -8,7 +8,7 @@ export const C = {
 
 const r1 = (x) => Math.round(x * 10) / 10;
 
-// Półokrągły wskaźnik krawędzi: pięta po lewej, palce po prawej, ±60°
+// Półokrągły wskaźnik krawędzi: pięta po lewej, palce po prawej; łuk do ±60°, liczba bez limitu
 export function gauge(e, sub = '') {
   const W = 300; const H = 172; const cx = 150; const cy = 150; const R = 120;
   const lim = 60;
@@ -29,7 +29,7 @@ export function gauge(e, sub = '') {
     return `<line x1="${r1(a)}" y1="${r1(b)}" x2="${r1(c)}" y2="${r1(dd)}" stroke="${C.line}" stroke-width="2" stroke-linecap="round"/>`;
   }).join('');
   const [nx, ny] = pt(v, R);
-  const a = Math.round(Math.abs(v));
+  const a = Math.round(Math.abs(e || 0));      // liczba prawdziwa, tylko łuk kończy się na 60°
   const side = a < 1 ? 'płasko' : v > 0 ? 'palce' : 'pięta';
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Krawędź ${a} stopni, ${side}">
     <path d="${arc(-lim, lim, R)}" fill="none" stroke="${C.track}" stroke-width="18" stroke-linecap="round"/>
