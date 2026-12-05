@@ -795,15 +795,20 @@ function cropDialog(nmt, nmpt, name, osm) {
   modal(`<h2>Wybierz obszar</h2><p>Przeciągnij prostokąt wokół stoku, ramkę przesuwasz od środka. Im mniejszy obszar, tym dokładniejsza siatka.</p><canvas id="cropc" width="${cw}" height="${ch}"></canvas>
     <p class="mapkey"><span><i style="background:#f6c445"></i>główna</span><span><i style="background:#fff;outline:1px solid #555"></i>droga</span><span><i class="d" style="border-color:#a0763a"></i>polna</span><span><i style="background:#d81e3c"></i>wyciąg</span><span><i class="d" style="border-color:#3b82f6"></i>trasa</span></p>
     <p id="cosm">Pobieram drogi i wyciągi z OpenStreetMap…</p><p id="cinfo"></p>
-    <div class="row"><button class="btn" id="cfit" hidden><i class="ti ti-focus-2"></i>Dopasuj do stoku</button><span class="sp"></span><button class="btn" data-close>Anuluj</button><button class="btn pri" id="cgo">Zbuduj górę</button></div>`);
+    <div class="row"><button class="btn" id="cfit" hidden><i class="ti ti-focus-2"></i>Dopasuj do stoku</button><button class="btn" id="cretry" hidden><i class="ti ti-refresh"></i>Pobierz mapę jeszcze raz</button><span class="sp"></span><button class="btn" data-close>Anuluj</button><button class="btn pri" id="cgo">Zbuduj górę</button></div>`);
   const ui = G.cropUI($('cropc'), ov, st, (R) => { const wm = R.w * f, hm = R.h * f; $('cinfo').textContent = `${(wm / 1000).toFixed(2)} × ${(hm / 1000).toFixed(2)} km, siatka ${G.gridStep(wm, hm)} m, ${nmpt.length ? 'las z NMPT' : 'bez lasu (brak NMPT)'}`; });
   let fit = null;
-  G.fetchOSM(G.ovArea(ov)).then((d) => {
-    if (!$('cropc')) return;
-    st.data = d; fit = G.fitSlope(d, ov); if (fit && !st.touched) st.R = Object.assign({}, fit);
-    $('cosm').textContent = fit ? 'Mapa z OpenStreetMap. Ramka objęła wyciągi i trasy.' : 'Mapa z OpenStreetMap (bez wyciągów w tym miejscu).';
-    $('cfit').hidden = !fit; ui.draw();
-  }).catch(() => { if ($('cosm')) $('cosm').textContent = 'Nie pobrałem mapy z OpenStreetMap. Widać samą rzeźbę terenu.'; });
+  const loadMap = () => {
+    $('cosm').textContent = 'Pobieram drogi i wyciągi z OpenStreetMap…'; $('cretry').hidden = true;
+    G.fetchOSM(G.ovArea(ov), (n) => { if ($('cosm') && n > 1) $('cosm').textContent = `Pobieram drogi i wyciągi z OpenStreetMap… (próba ${n})`; }).then((d) => {
+      if (!$('cropc')) return;
+      st.data = d; fit = G.fitSlope(d, ov); if (fit && !st.touched) st.R = Object.assign({}, fit);
+      $('cosm').textContent = fit ? 'Mapa z OpenStreetMap. Ramka objęła wyciągi i trasy.' : 'Mapa z OpenStreetMap (bez wyciągów w tym miejscu).';
+      $('cfit').hidden = !fit; ui.draw();
+    }).catch((e) => { if (!$('cosm')) return; $('cosm').textContent = `Nie pobrałem mapy z OpenStreetMap: ${e.message}. Widać samą rzeźbę terenu.`; $('cretry').hidden = false; });
+  };
+  loadMap();
+  $('cretry').onclick = loadMap;
   $('cfit').onclick = () => { if (fit) { st.R = Object.assign({}, fit); ui.draw(); } };
   const R = () => st.R;
   $('cgo').onclick = () => {

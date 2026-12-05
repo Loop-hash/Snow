@@ -347,17 +347,28 @@ function runView() {
 // ---------- Mapa (góry) ----------
 const mapa = createMapa({ toast, esc, log: (t) => log(t), rerender: () => { if (S.view === 'map') render(); } });
 
+let ghEdit = false, ghAsk = false;   // edycja tokenu / pytanie przed odłączeniem
 function ghCard() {
-  const c = store.getSetting('gh', null);
-  return `<section class="card set">
-      <span class="h">Góry na GitHubie</span>
-      <p class="dim">Prywatne repo, przez które apka wymienia góry z edytorem na komputerze. Token tworzysz na GitHubie (fine-grained, tylko repo z górami, Contents: Read and write).</p>
+  const c = store.getSetting('gh', null), edit = !c || ghEdit;
+  const head = `<span class="h">Góry na GitHubie</span>
+      <p class="dim">Prywatne repo, przez które apka wymienia góry z edytorem na komputerze. Token tworzysz na GitHubie (fine-grained, tylko repo z górami, Contents: Read and write).</p>`;
+  const link = `<p class="dim">Edytor na komputerze: <a href="${EDITOR_URL}" target="_blank" rel="noopener">${EDITOR_URL.replace('https://', '')}</a></p>`;
+  if (!edit) {
+    return `<section class="card set">${head}
+      <div class="kv"><span>Repo</span><b>${esc(c.owner)}/${esc(c.repo)}</b></div>
+      <div class="kv"><span>Stan</span><b class="ok">połączono</b></div>
+      <div class="btns"><button class="btn ghost" data-act="gh-edit">Zmień token</button></div>${link}</section>`;
+  }
+  const forget = !c ? '' : ghAsk
+    ? `<div class="danger"><p>Apka przestanie wymieniać góry z edytorem. Góry zostaną na telefonie i na GitHubie, token trzeba będzie wkleić od nowa.</p>
+        <div class="btns"><button class="btn red" data-act="gh-forget-yes">Tak, odłącz</button><button class="btn ghost" data-act="gh-forget-no">Nie</button></div></div>`
+    : '<div class="btns end"><button class="btn small ghost" data-act="gh-forget">Odłącz GitHuba…</button></div>';
+  return `<section class="card set">${head}
       ${c ? `<div class="kv"><span>Repo</span><b>${esc(c.owner)}/${esc(c.repo)}</b></div>` : ''}
       <label class="fld"><span>Token</span><input type="password" id="ghToken" value="${esc(c ? c.token : '')}" placeholder="github_pat_…" autocomplete="off"></label>
       <label class="fld"><span>Repo</span><input type="text" id="ghRepo" value="${esc(c ? c.repo : 'snow-gory')}" autocapitalize="off"></label>
-      <div class="btns"><button class="btn lime" data-act="gh-save">${c ? 'Zapisz' : 'Połącz'}</button>${c ? '<button class="btn ghost" data-act="gh-forget">Odłącz</button>' : ''}</div>
-      <p class="dim">Edytor na komputerze: <a href="${EDITOR_URL}" target="_blank" rel="noopener">${EDITOR_URL.replace('https://', '')}</a></p>
-    </section>`;
+      <div class="btns"><button class="btn lime" data-act="gh-save">${c ? 'Zapisz' : 'Połącz'}</button>${c ? '<button class="btn ghost" data-act="gh-cancel">Anuluj</button>' : ''}</div>
+      ${forget}${link}</section>`;
 }
 
 async function ghSave() {
@@ -366,7 +377,7 @@ async function ghSave() {
   toast('Sprawdzam…');
   try {
     cfg.owner = await new window.SnowGory.GitHub(cfg).check();
-    store.setSetting('gh', cfg);
+    store.setSetting('gh', cfg); ghEdit = false; ghAsk = false;
     toast(`Połączono z ${cfg.owner}/${cfg.repo}`);
     render();
     mapa.sync(true);
@@ -470,7 +481,11 @@ async function onAct(el) {
   if (a === 'go') return go(el.dataset.view);
   if (a.startsWith('m-')) return mapa.act(a, el);
   if (a === 'gh-save') return ghSave();
-  if (a === 'gh-forget') { store.setSetting('gh', null); toast('Odłączono GitHuba'); return render(); }
+  if (a === 'gh-edit') { ghEdit = true; ghAsk = false; return render(); }
+  if (a === 'gh-cancel') { ghEdit = false; ghAsk = false; return render(); }
+  if (a === 'gh-forget') { ghAsk = true; return render(); }
+  if (a === 'gh-forget-no') { ghAsk = false; return render(); }
+  if (a === 'gh-forget-yes') { store.setSetting('gh', null); ghEdit = false; ghAsk = false; toast('Odłączono GitHuba'); return render(); }
   if (a === 'chip') {
     if (S.link === 'nodevice') return doPair();
     if (S.link === 'disconnected' || S.link === 'btoff') return link.start();

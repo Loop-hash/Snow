@@ -169,19 +169,31 @@
   // t: góra albo dowolny prostokąt { x0, y0, w, h } w PUWG 1992
   function overpassQuery(t) {
     const b = bboxWGS(t, 50), bb = `${b.s.toFixed(5)},${b.w.toFixed(5)},${b.n.toFixed(5)},${b.e.toFixed(5)}`;
-    return `[out:json][timeout:90];\n(\n  way["aerialway"](${bb});\n  way["piste:type"="downhill"](${bb});\n  way["building"](${bb});\n  way["highway"~"^(${Object.keys(HW).join('|')})(_link)?$"](${bb});\n  node["place"~"^(town|village|hamlet|suburb|neighbourhood|locality)$"](${bb});\n  node["natural"="peak"](${bb});\n);\nout geom;`;
+    return `[out:json][timeout:45];\n(\n  way["aerialway"](${bb});\n  way["piste:type"="downhill"](${bb});\n  way["building"](${bb});\n  way["highway"~"^(${Object.keys(HW).join('|')})(_link)?$"](${bb});\n  node["place"~"^(town|village|hamlet|suburb|neighbourhood|locality)$"](${bb});\n  node["natural"="peak"](${bb});\n);\nout geom;`;
   }
   // prostokąt podglądu z overview() w postaci, jaką rozumie overpassQuery
   const ovArea = (ov) => ({ x0: ov.minX, y0: ov.maxY - ov.ch * ov.f, w: ov.cw * ov.f, h: ov.ch * ov.f });
-  const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
-  async function fetchOSM(t) {
-    let last = null;
-    for (const url of OVERPASS) {
-      try {
-        const r = await fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(overpassQuery(t)), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
-        if (r.ok) return await r.json();
-        last = new Error('OpenStreetMap nie odpowiada (' + r.status + ')');
-      } catch (e) { last = new Error('brak połączenia z OpenStreetMap'); }
+  // kilka publicznych serwerów Overpass; gdy wszystkie zajęte, druga runda po chwili
+  const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter',
+    'https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function fetchOSM(t, onTry) {
+    const body = 'data=' + encodeURIComponent(overpassQuery(t)); let last = null, n = 0;
+    for (let round = 0; round < 2; round++) {
+      if (round) await sleep(5000);
+      for (const url of OVERPASS) {
+        n++; if (onTry) try { onTry(n, OVERPASS.length * 2, url); } catch (e) { /* */ }
+        const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null, tm = ctl && setTimeout(() => ctl.abort(), 60000);
+        try {
+          const r = await fetch(url, { method: 'POST', body, headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ctl ? ctl.signal : undefined });
+          if (!r.ok) { last = new Error(`serwer OSM odpowiedział ${r.status}${r.status === 429 || r.status === 504 ? ' (przeciążony)' : ''}`); continue; }
+          const d = await r.json();
+          if (d && d.remark && /error/i.test(d.remark)) { last = new Error('serwer OSM przerwał zapytanie'); continue; }
+          if (d && Array.isArray(d.elements)) return d;
+          last = new Error('dziwna odpowiedź serwera OSM');
+        } catch (e) { last = new Error(e && e.name === 'AbortError' ? 'serwer OSM nie odpowiedział w minutę' : 'brak połączenia z serwerem OSM'); }
+        finally { if (tm) clearTimeout(tm); }
+      }
     }
     throw last;
   }

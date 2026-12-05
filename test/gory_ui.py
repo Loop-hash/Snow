@@ -61,7 +61,13 @@ def gh(route):
         return route.fulfill(status=200, headers=hdr, body=json.dumps({'content': {'sha': s}}))
     if m == 'DELETE':
         FILES.pop(path, None); return route.fulfill(status=200, headers=hdr, body='{}')
-def overpass(route): route.fulfill(status=200, headers={'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*'}, body=json.dumps(OVERPASS))
+OSM_FAIL = [8]   # pierwsze 8 zapytań (obie rundy po 4 serwery) dostaje 429: podgląd ma pokazać błąd i przycisk ponowienia
+OSM_HOSTS = []
+def overpass(route):
+    OSM_HOSTS.append(route.request.url.split('/')[2])
+    if OSM_FAIL[0] > 0:
+        OSM_FAIL[0] -= 1; return route.fulfill(status=429, headers={'Access-Control-Allow-Origin': '*'}, body='rate_limited')
+    route.fulfill(status=200, headers={'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*'}, body=json.dumps(OVERPASS))
 
 srv = subprocess.Popen([sys.executable, '-m', 'http.server', str(PORT), '-d', ROOT], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(0.8)
 errs = []
@@ -69,7 +75,7 @@ try:
     with sync_playwright() as p:
         b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'])
         ctx = b.new_context(viewport={'width': 412, 'height': 880}, device_scale_factor=2)
-        ctx.route('https://api.github.com/**', gh); ctx.route('https://overpass-api.de/**', overpass)
+        ctx.route('https://api.github.com/**', gh); ctx.route(re.compile(r'https://(overpass-api\.de|overpass\.kumi\.systems|maps\.mail\.ru|overpass\.private\.coffee)/'), overpass)
         ctx.route(re.compile(r'https://(fonts|cdn)\.'), lambda r: r.abort())
         app = ctx.new_page()
         app.on('console', lambda m: m.type == 'error' and errs.append('app: ' + m.text[:300])); app.on('pageerror', lambda e: errs.append('app PAGEERROR ' + str(e)[:400]))
@@ -77,12 +83,17 @@ try:
         # Ustawienia -> GitHub
         app.click('.tabs button[data-view=settings]'); app.fill('#ghToken', 'github_pat_TEST'); app.click('[data-act=gh-save]'); app.wait_for_timeout(800)
         app.screenshot(path=OUT + '/a1_github.png', full_page=False)
+        app.click('[data-act=gh-edit]'); app.click('[data-act=gh-forget]'); app.locator('.danger').scroll_into_view_if_needed(); app.screenshot(path=OUT + '/a1b_odlacz.png')
+        app.click('[data-act=gh-forget-no]'); app.click('[data-act=gh-cancel]'); print('GitHub nadal połączony:', app.locator('.kv b.ok').inner_text())
         # Mapa -> import
         app.click('.tabs button[data-view=map]'); app.wait_for_timeout(600); app.screenshot(path=OUT + '/a2_mapa_pusta.png')
         app.click('[data-act=m-import]'); app.set_input_files('#mNmt', OUT + '/nmt.asc'); app.wait_for_timeout(200); app.set_input_files('#mNmpt', OUT + '/nmpt.asc'); app.wait_for_timeout(200)
         app.fill('#mName', 'Spytkowice Test'); app.screenshot(path=OUT + '/a3_import.png')
         app.click('[data-act=m-imp-next]'); app.wait_for_selector('#mCrop', timeout=30000); app.wait_for_timeout(300)
-        app.wait_for_function("document.getElementById('mOsmInfo') && !/Pobieram/.test(document.getElementById('mOsmInfo').textContent)", timeout=15000); app.wait_for_timeout(300)
+        app.wait_for_function("document.getElementById('mOsmInfo') && !/Pobieram/.test(document.getElementById('mOsmInfo').textContent)", timeout=30000)
+        print('podgląd przy przeciążonym OSM:', app.locator('#mOsmInfo').inner_text(), '| ponów widoczne:', app.locator('#mOsmRetry').is_visible(), '| serwery:', sorted(set(OSM_HOSTS)))
+        app.screenshot(path=OUT + '/a4b_osm_blad.png'); app.click('#mOsmRetry')
+        app.wait_for_function("!/Pobieram/.test(document.getElementById('mOsmInfo').textContent)", timeout=30000); app.wait_for_timeout(300)
         print('mapa OSM:', app.locator('#mOsmInfo').inner_text(), '| dopasuj widoczne:', app.locator('#mFit').is_visible(), '|', app.locator('#mCropInfo').inner_text())
         app.screenshot(path=OUT + '/a4a_kadr_mapa.png')
         cb = app.locator('#mCrop').bounding_box(); app.mouse.move(cb['x'] + cb['width'] * .05, cb['y'] + cb['height'] * .03); app.mouse.down(); app.mouse.move(cb['x'] + cb['width'] * .95, cb['y'] + cb['height'] * .97, steps=6); app.mouse.up()

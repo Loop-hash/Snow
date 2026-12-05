@@ -79,7 +79,7 @@ export function createMapa({ toast, rerender, esc, log }) {
       <canvas id="mCrop" class="crop" width="${I.ov.cw}" height="${I.ov.ch}"></canvas>
       <p class="mapkey"><span><i style="background:#f6c445"></i>główna</span><span><i style="background:#fff"></i>droga</span><span><i class="d" style="border-color:#a0763a"></i>polna</span><span><i style="background:#d81e3c"></i>wyciąg</span><span><i class="d" style="border-color:#3b82f6"></i>trasa</span></p>
       <p class="dim" id="mOsmInfo">${esc(osmInfo(I))}</p><p class="dim" id="mCropInfo"></p>
-      <div class="btns"><button class="btn lime" data-act="m-imp-build">Zbuduj górę</button><button class="btn" data-act="m-imp-fit" id="mFit" ${I.fit ? '' : 'hidden'}>Dopasuj do stoku</button></div></section>`;
+      <div class="btns"><button class="btn lime" data-act="m-imp-build">Zbuduj górę</button><button class="btn" data-act="m-imp-fit" id="mFit" ${I.fit ? '' : 'hidden'}>Dopasuj do stoku</button><button class="btn" data-act="m-imp-osm" id="mOsmRetry" ${I.osmState === 'err' ? '' : 'hidden'}>Pobierz mapę jeszcze raz</button></div></section>`;
     const fl = (a) => (a.length ? a.map((f) => esc(f.name)).join(', ') : 'nie wybrano');
     return `<section class="card"><div class="row-between"><span class="h">Nowa góra</span><button class="btn ghost small" data-act="m-imp-cancel">Anuluj</button></div>
       <p class="dim">Pliki .asc z geoportalu. Możesz wybrać kilka arkuszy naraz.</p>
@@ -100,7 +100,12 @@ export function createMapa({ toast, rerender, esc, log }) {
   }
   function osmInfo(I) {
     return I.osmState === 'ok' ? (I.fit ? 'Mapa z OpenStreetMap. Ramka objęła wyciągi i trasy, popraw ją w razie potrzeby.' : 'Mapa z OpenStreetMap (w tym miejscu nie ma wyciągów w OSM).')
-      : I.osmState === 'err' ? 'Nie pobrałem mapy z OpenStreetMap (brak internetu?). Widać samą rzeźbę terenu.' : 'Pobieram drogi i wyciągi z OpenStreetMap…';
+      : I.osmState === 'err' ? `Nie pobrałem mapy z OpenStreetMap: ${I.osmErr}. Widać samą rzeźbę terenu.`
+      : `Pobieram drogi i wyciągi z OpenStreetMap…${I.osmTry > 1 ? ` (próba ${I.osmTry})` : ''}`;
+  }
+  function showOsmState(I) {
+    const el = document.getElementById('mOsmInfo'), b = document.getElementById('mFit'), r = document.getElementById('mOsmRetry');
+    if (el) el.textContent = osmInfo(I); if (b) b.hidden = !I.fit; if (r) r.hidden = I.osmState !== 'err';
   }
   function drawCrop() {
     const I = M.imp, cv = document.getElementById('mCrop'); if (!cv) return;
@@ -112,14 +117,16 @@ export function createMapa({ toast, rerender, esc, log }) {
   }
   // mapa OSM dla całego podglądu: punkty odniesienia przy wyborze obszaru, potem obiekty
   function loadOverlay(I) {
-    I.osmState = 'loading'; I.data = null; I.fit = null;
-    G.fetchOSM(G.ovArea(I.ov)).then((d) => {
+    I.osmState = 'loading'; I.osmTry = 1; I.data = null; I.fit = null; showOsmState(I);
+    G.fetchOSM(G.ovArea(I.ov), (n) => { if (M.imp !== I) return; I.osmTry = n; showOsmState(I); }).then((d) => {
       if (M.imp !== I) return;
       I.data = d; I.osmState = 'ok'; I.fit = G.fitSlope(d, I.ov);
       if (I.fit && !I.touched) I.R = Object.assign({}, I.fit);
-      const el = document.getElementById('mOsmInfo'), b = document.getElementById('mFit');
-      if (el) el.textContent = osmInfo(I); if (b) b.hidden = !I.fit; if (I.ui && I.step === 'crop') I.ui.draw();
-    }).catch(() => { if (M.imp !== I) return; I.osmState = 'err'; const el = document.getElementById('mOsmInfo'); if (el) el.textContent = osmInfo(I); });
+      showOsmState(I); if (I.ui && I.step === 'crop') I.ui.draw();
+    }).catch((e) => {
+      if (M.imp !== I) return; I.osmState = 'err'; I.osmErr = (e && e.message) || 'nieznany błąd';
+      if (log) log('OSM (podgląd): ' + I.osmErr); showOsmState(I);
+    });
   }
   const busy = (msg) => { M.imp.step = 'busy'; M.imp.msg = msg; rerender(); return new Promise((r) => setTimeout(r, 40)); };
 
@@ -157,6 +164,7 @@ export function createMapa({ toast, rerender, esc, log }) {
     }
     if (a === 'm-imp-fit') { const I = M.imp; if (I && I.fit) { I.R = Object.assign({}, I.fit); if (I.ui) I.ui.draw(); } return true; }
     if (a === 'm-osm') { addOSM(el.dataset.id); return true; }
+    if (a === 'm-imp-osm') { if (M.imp && M.imp.ov) loadOverlay(M.imp); return true; }
     if (a === 'm-sync') { sync(false); return true; }
     if (a === 'm-del') { M.del = el.dataset.id; rerender(); return true; }
     if (a === 'm-del-no') { M.del = null; rerender(); return true; }
