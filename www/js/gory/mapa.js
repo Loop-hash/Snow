@@ -1,0 +1,209 @@
+// Snow · ekran Mapa: góry w apce, import z geoportalu, wyciągi i trasy z OpenStreetMap,
+// synchronizacja z prywatnym repo na GitHubie (edytor na komputerze) i podgląd 3D.
+import * as store from '../store.js';
+import './core.js';
+
+const G = window.SnowGory;
+export const EDITOR_URL = 'https://loop-hash.github.io/Snow/edytor/';
+
+function stats(t) { return { w: t.w, h: t.h, step: t.step, trees: t.trees.length / 3, zmin: t.zmin, zmax: Math.round(t.zmin + t.zmax) }; }
+
+// miniatura: cieniowana rzeźba + las, jak mapa z góry
+function thumb(t, objects) {
+  const W = 132, H = Math.round(clampN(W * t.h / t.w, 70, 190)), c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d'), img = g.createImageData(W, H), sx = t.w / (W - 1), sy = t.h / (H - 1);
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+    const x = i * sx, y = t.h - j * sy, e = Math.max(t.step, sx), gx = (G.hAt(t, x + e, y) - G.hAt(t, x - e, y)) / (2 * e), gy = (G.hAt(t, x, y + e) - G.hAt(t, x, y - e)) / (2 * e);
+    const sh = clampN((gx * 0.5 - gy * 0.5 + 0.707) / Math.hypot(gx, gy, 1), 0, 1), v = (0.55 + 0.45 * sh) * 235, k = (j * W + i) * 4;
+    img.data[k] = v; img.data[k + 1] = v * 1.01; img.data[k + 2] = v * 1.05; img.data[k + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  g.fillStyle = 'rgba(38,70,58,.75)';
+  for (let k = 0; k < t.trees.length; k += 3) { const x = t.trees[k] * t.ts / sx, y = H - t.trees[k + 1] * t.ts / sy; g.fillRect(x - 0.7, y - 0.7, 1.4, 1.4); }
+  const P = (p) => [p[0] / sx, H - p[1] / sy];
+  for (const o of objects || []) {
+    if (o.t === 'lift') { g.strokeStyle = '#121316'; g.lineWidth = 1.4; g.beginPath(); g.moveTo(...P(o.a)); g.lineTo(...P(o.b)); g.stroke(); }
+    if (o.t === 'piste' && o.pts) { g.strokeStyle = { zielona: '#2fa66a', niebieska: '#3b82f6', czerwona: '#e5484d', czarna: '#1c1d21' }[o.diff] || '#3b82f6'; g.lineWidth = 2; g.beginPath(); o.pts.forEach((p, i) => (i ? g.lineTo(...P(p)) : g.moveTo(...P(p)))); g.stroke(); }
+  }
+  return c.toDataURL('image/png');
+}
+function clampN(v, a, b) { return Math.max(a, Math.min(b, v)); }
+function record(t, objects, extra) {
+  return Object.assign({ id: t.id, name: t.name, teren: G.terenToJSON(t), objects: objects || [], updatedAt: Date.now(), shaT: null, shaO: null, dirty: true,
+    stats: stats(t), thumb: thumb(t, objects) }, extra || {});
+}
+
+export function createMapa({ toast, rerender, esc, log }) {
+  const M = { list: null, imp: null, sync: { busy: false, msg: '', at: 0 }, del: null };
+  const cfg = () => store.getSetting('gh', null);
+  const gh = () => { const c = cfg(); return c && c.token ? new G.GitHub(c) : null; };
+  const deleted = () => store.getSetting('goryUsuniete', []);
+  async function load() { M.list = (await store.allMountains()).sort((a, b) => a.name.localeCompare(b.name, 'pl')); }
+
+  // ---------- widok ----------
+  function view(chip) {
+    let h = `<header class="top"><div><span class="sub">Snow</span><h1>Mapa</h1></div>${chip}</header>`;
+    if (M.imp) return h + importView();
+    const list = M.list || [], c = cfg();
+    h += `<section class="card"><div class="row-between"><span class="h">Twoje góry</span>${c ? `<button class="btn small" data-act="m-sync" ${M.sync.busy ? 'disabled' : ''}>${M.sync.busy ? 'Synchronizuję…' : 'Synchronizuj'}</button>` : ''}</div>`;
+    h += c ? `<p class="dim">${esc(M.sync.msg || 'Góry są w prywatnym repo ' + c.owner + '/' + c.repo + '. Na komputerze edytujesz je w edytorze gór.')}</p>`
+      : '<p class="dim">Połącz GitHuba w Ustawieniach, a góry pojawią się też w edytorze na komputerze.</p>';
+    if (!M.list) h += '<p class="dim">Wczytuję…</p>';
+    else if (!list.length) h += '<div class="empty"><b>Nie masz jeszcze gór.</b><p>Pobierz z geoportalu plik NMT (rzeźba terenu) dla swojego stoku i zaimportuj go tutaj. Las zrobi się z pliku NMPT.</p></div>';
+    else h += list.map((r) => {
+      const s = r.stats || {}, nl = r.objects.filter((o) => o.t === 'lift').length, np = r.objects.filter((o) => o.t === 'piste').length;
+      const badge = !c ? '' : r.dirty || !r.shaT ? '<span class="pill">czeka na wysłanie</span>' : '<span class="pill ok">na GitHubie</span>';
+      const conf = M.del === r.id;
+      return `<div class="mtn">${r.thumb ? `<img src="${r.thumb}" alt="">` : '<i></i>'}<div class="mtn-t"><b>${esc(r.name)}</b>
+        <small>${s.zmax ? `${s.zmax - s.zmin} m przewyższenia · ${(s.w / 1000).toFixed(1)}×${(s.h / 1000).toFixed(1)} km` : ''}</small>
+        <small>${G.ile(nl, G.W.lift)} · ${G.ile(np, G.W.piste)} · ${G.ile(Math.round(s.trees || 0), G.W.tree)}</small>${badge}
+        ${conf && c ? '<small>Zniknie też z GitHuba i z edytora.</small>' : ''}<div class="btns">${conf ? `<button class="btn ghost" data-act="m-del-no">Nie</button><button class="btn red" data-act="m-del-yes" data-id="${esc(r.id)}">Usuń na pewno</button>`
+          : `<button class="btn lime" data-act="m-3d" data-id="${esc(r.id)}">Zobacz 3D</button><button class="btn ghost" data-act="m-del" data-id="${esc(r.id)}">Usuń</button>`}</div></div></div>`;
+    }).join('');
+    h += '</section><button class="btn lime wide" data-act="m-import">Importuj górę</button>';
+    h += `<section class="card"><span class="h">Skąd wziąć pliki</span><ol class="steps">
+      <li>Na <b>mapy.geoportal.gov.pl</b> w „Danych do pobrania” włącz warstwę <b>NMT</b>.</li>
+      <li>Kliknij arkusz ze stokiem i pobierz plik <b>.asc</b> (siatka 1 m). Gdy stok leży na granicy, weź oba arkusze.</li>
+      <li>To samo dla <b>NMPT</b>, jeśli chcesz las.</li>
+      <li>Tutaj: Importuj górę, wybierz pliki i zaznacz obszar stoku.</li></ol>
+      <p class="dim">Edytor na komputerze: <a href="${EDITOR_URL}" target="_blank" rel="noopener">${EDITOR_URL.replace('https://', '')}</a></p></section>`;
+    return h;
+  }
+  function importView() {
+    const I = M.imp;
+    if (I.step === 'busy') return `<section class="card center"><span class="h">Nowa góra</span><div class="spin"></div><p class="dim2">${esc(I.msg)}</p></section>`;
+    if (I.step === 'crop') return `<section class="card"><div class="row-between"><span class="h">Wybierz obszar</span><button class="btn ghost small" data-act="m-imp-cancel">Anuluj</button></div>
+      <p class="dim">Przeciągnij palcem prostokąt wokół stoku. Im mniejszy obszar, tym dokładniejsza siatka.</p>
+      <canvas id="mCrop" class="crop" width="${I.ov.cw}" height="${I.ov.ch}"></canvas><p class="dim" id="mCropInfo"></p>
+      <div class="btns"><button class="btn lime" data-act="m-imp-build">Zbuduj górę</button></div></section>`;
+    const fl = (a) => (a.length ? a.map((f) => esc(f.name)).join(', ') : 'nie wybrano');
+    return `<section class="card"><div class="row-between"><span class="h">Nowa góra</span><button class="btn ghost small" data-act="m-imp-cancel">Anuluj</button></div>
+      <p class="dim">Pliki .asc z geoportalu. Możesz wybrać kilka arkuszy naraz.</p>
+      <label class="fpick"><span><b>NMT · rzeźba terenu</b><small>${fl(I.nmt)}</small></span><span class="btn">Wybierz</span><input type="file" id="mNmt" multiple></label>
+      <label class="fpick"><span><b>NMPT · las (opcjonalnie)</b><small>${fl(I.nmpt)}</small></span><span class="btn">Wybierz</span><input type="file" id="mNmpt" multiple></label>
+      <label class="fld"><span>Nazwa</span><input type="text" id="mName" value="${esc(I.name)}" placeholder="np. Szczyrk SMR"></label>
+      <label class="sw"><span><b>Wyciągi i trasy z OpenStreetMap</b><small>Pobiorą się same dla wybranego obszaru.</small></span><input type="checkbox" id="mOsm" ${I.osm ? 'checked' : ''}></label>
+      <div class="btns"><button class="btn lime" data-act="m-imp-next" ${I.nmt.length ? '' : 'disabled'}>Dalej: wybierz obszar</button></div></section>`;
+  }
+  function afterRender() {
+    const I = M.imp; if (!I) return;
+    const bind = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener('change', fn); };
+    bind('mNmt', (e) => { I.nmt = [...e.target.files]; if (!I.name && I.nmt[0]) I.name = ''; rerender(); });
+    bind('mNmpt', (e) => { I.nmpt = [...e.target.files]; rerender(); });
+    bind('mOsm', (e) => { I.osm = e.target.checked; });
+    const nm = document.getElementById('mName'); if (nm) nm.addEventListener('input', (e) => { I.name = e.target.value; });
+    if (I.step === 'crop') drawCrop();
+  }
+  function drawCrop() {
+    const I = M.imp, cv = document.getElementById('mCrop'); if (!cv) return;
+    const { cw, ch, f } = I.ov, g = cv.getContext('2d'), img = new ImageData(I.ov.rgba, cw, ch);
+    const draw = () => {
+      const R = I.R; g.putImageData(img, 0, 0); g.fillStyle = 'rgba(0,0,0,.5)'; g.fillRect(0, 0, cw, ch); g.putImageData(img, 0, 0, R.x, R.y, R.w, R.h);
+      g.strokeStyle = '#D4F56A'; g.lineWidth = 3; g.strokeRect(R.x, R.y, R.w, R.h);
+      const wm = R.w * f, hm = R.h * f, info = document.getElementById('mCropInfo');
+      if (info) info.textContent = `${(wm / 1000).toFixed(2)} × ${(hm / 1000).toFixed(2)} km · siatka ${G.gridStep(wm, hm)} m · ${I.grids.nmpt.length ? 'las z NMPT' : 'bez lasu'}`;
+    };
+    let a0 = null;
+    const at = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * cw, (e.clientY - r.top) / r.height * ch]; };
+    cv.onpointerdown = (e) => { a0 = at(e); cv.setPointerCapture(e.pointerId); };
+    cv.onpointermove = (e) => { if (!a0) return; const b = at(e); I.R = { x: Math.min(a0[0], b[0]), y: Math.min(a0[1], b[1]), w: Math.max(8, Math.abs(b[0] - a0[0])), h: Math.max(8, Math.abs(b[1] - a0[1])) }; draw(); };
+    cv.onpointerup = () => { a0 = null; };
+    draw();
+  }
+  const busy = (msg) => { M.imp.step = 'busy'; M.imp.msg = msg; rerender(); return new Promise((r) => setTimeout(r, 40)); };
+
+  // ---------- akcje ----------
+  async function act(a, el) {
+    if (a === 'm-import') { M.imp = { step: 'files', nmt: [], nmpt: [], name: '', osm: true }; rerender(); return true; }
+    if (a === 'm-imp-cancel') { M.imp = null; rerender(); return true; }
+    if (a === 'm-imp-next') {
+      const I = M.imp; if (!I.nmt.length) return true;
+      try {
+        const files = [...I.nmt.map((f) => ['nmt', f]), ...I.nmpt.map((f) => ['nmpt', f])], grids = { nmt: [], nmpt: [] };
+        for (let k = 0; k < files.length; k++) { await busy(`Czytam plik ${k + 1} z ${files.length}: ${files[k][1].name}`); grids[files[k][0]].push(G.parseAsc(await files[k][1].text(), files[k][1].name)); }
+        await busy('Rysuję podgląd…');
+        I.grids = grids; I.ov = G.overview(grids.nmt, 480); I.R = { x: I.ov.cw * 0.15, y: I.ov.ch * 0.15, w: I.ov.cw * 0.7, h: I.ov.ch * 0.7 }; I.step = 'crop'; rerender();
+      } catch (e) { M.imp.step = 'files'; rerender(); toast(e.message); }
+      return true;
+    }
+    if (a === 'm-imp-build') {
+      const I = M.imp, { ov, R } = I, f = ov.f;
+      try {
+        await busy('Liczę teren i las…');
+        const t = G.buildTerrain(I.grids.nmt, I.grids.nmpt, I.name.trim() || 'Nowa góra', ov.minX + R.x * f, ov.maxY - (R.y + R.h) * f, R.w * f, R.h * f);
+        const taken = new Set((await store.allMountains()).map((r) => r.id)); let id = t.id, k = 2; while (taken.has(id)) id = t.id + '-' + k++; t.id = id;
+        let objs = [], msg = '';
+        if (I.osm) { await busy('Pobieram wyciągi i trasy z OpenStreetMap…'); try { const r = G.osmToObjects(await G.fetchOSM(t), t, []); objs = r.objects; msg = ' ' + r.text; } catch (e) { msg = ' OpenStreetMap nie odpowiedział.'; } }
+        await busy('Zapisuję…');
+        await store.putMountain(record(t, objs));
+        store.setSetting('goryUsuniete', deleted().filter((x) => x !== t.id));
+        M.imp = null; await load(); rerender();
+        toast(`Gotowe: ${t.name}.${msg}`);
+        if (log) log(`Góra ${t.name}: siatka ${t.step} m, ${t.trees.length / 3} drzew.${msg}`);
+        if (gh()) sync(true);
+      } catch (e) { M.imp.step = 'crop'; rerender(); toast('Nie udało się: ' + e.message); }
+      return true;
+    }
+    if (a === 'm-sync') { sync(false); return true; }
+    if (a === 'm-del') { M.del = el.dataset.id; rerender(); return true; }
+    if (a === 'm-del-no') { M.del = null; rerender(); return true; }
+    if (a === 'm-del-yes') {
+      const id = el.dataset.id; M.del = null;
+      await store.deleteMountain(id); store.setSetting('goryUsuniete', [...new Set([...deleted(), id])]);
+      await load(); rerender(); toast('Usunięto');
+      const g = gh(); if (g) { try { await g.deleteMountain(id, 'Apka'); store.setSetting('goryUsuniete', deleted().filter((x) => x !== id)); } catch (e) { /* usunie się przy synchronizacji */ } }
+      return true;
+    }
+    if (a === 'm-3d') { open3d(el.dataset.id); return true; }
+    if (a === 'm-3d-close') { const o = document.getElementById('m3d'); if (o) o.remove(); return true; }
+    return false;
+  }
+  function open3d(id) {
+    const old = document.getElementById('m3d'); if (old) old.remove();
+    document.body.insertAdjacentHTML('beforeend', `<div id="m3d" class="m3d"><iframe title="Góra w 3D" src="edytor/index.html?view=${encodeURIComponent(id)}&embed=1"></iframe><button class="m3d-x" data-act="m-3d-close" aria-label="Zamknij podgląd 3D"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M15 18l-6-6 6-6"/></svg></button></div>`);
+  }
+
+  // ---------- synchronizacja z GitHubem ----------
+  async function sync(quiet) {
+    const g = gh(); if (!g) { if (!quiet) toast('Najpierw połącz GitHuba w Ustawieniach'); return; }
+    if (M.sync.busy) return; M.sync.busy = true; M.sync.msg = 'Synchronizuję z GitHubem…'; rerender();
+    let up = 0, down = 0;
+    try {
+      const zostaly = [];
+      for (const id of deleted()) { try { await g.deleteMountain(id, 'Apka'); } catch (e) { if (e.code !== 404) zostaly.push(id); } }
+      store.setSetting('goryUsuniete', zostaly);
+      const remote = await g.listMountains(), byId = new Map((await store.allMountains()).map((r) => [r.id, r]));
+      for (const rm of remote) {
+        let r = byId.get(rm.id); byId.delete(rm.id);
+        if (!r) {
+          const t = await g.getTerrain(rm.id), doc = rm.shaO ? await g.getObjects(rm.id) : null;
+          r = record(t, doc ? doc.objects : [], { shaT: rm.shaT, shaO: rm.shaO, updatedAt: doc ? doc.updatedAt : 0, dirty: false, name: (doc && doc.name) || t.name });
+          await store.putMountain(r); down++; continue;
+        }
+        let changed = false;
+        if (rm.shaT !== r.shaT) { const t = await g.getTerrain(rm.id); r.teren = G.terenToJSON(t); r.stats = stats(t); r.shaT = rm.shaT; changed = true; down++; }
+        if (rm.shaO && rm.shaO !== r.shaO) {
+          const doc = await g.getObjects(rm.id);
+          if (!r.dirty || (doc.updatedAt || 0) >= (r.updatedAt || 0)) { r.objects = doc.objects; r.updatedAt = doc.updatedAt; r.name = doc.name || r.name; r.dirty = false; down++; }
+          r.shaO = rm.shaO; changed = true;
+        }
+        if (r.dirty) { r.shaO = await g.putObjects(r.id, G.objectsDoc({ id: r.id, name: r.name }, r.objects, r.updatedAt, 'apka'), r.shaO, 'Apka'); r.dirty = false; changed = true; up++; }
+        if (changed) { r.thumb = thumb(G.terenFrom(r.teren), r.objects); await store.putMountain(r); }
+      }
+      for (const r of byId.values()) {   // są tylko w apce
+        const t = G.terenFrom(r.teren);
+        r.shaT = await g.putTerrain(t, null, 'Apka');
+        r.shaO = await g.putObjects(r.id, G.objectsDoc(t, r.objects, r.updatedAt, 'apka'), null, 'Apka');
+        r.dirty = false; await store.putMountain(r); up++;
+      }
+      const hh = new Date().toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
+      M.sync.msg = `Zsynchronizowano o ${hh}${up || down ? ` · wysłane: ${up}, pobrane: ${down}` : ', bez zmian'}.`;
+    } catch (e) { M.sync.msg = 'Nie zsynchronizowano: ' + e.message; if (!quiet) toast(M.sync.msg); }
+    M.sync.busy = false; M.sync.at = Date.now(); await load(); rerender();
+  }
+  async function enter() {   // wejście na ekran Mapa
+    if (!M.list) { await load(); rerender(); }
+    if (gh() && !M.imp && Date.now() - M.sync.at > 60000) sync(true);
+  }
+  return { view, afterRender, act, sync, load, enter };
+}

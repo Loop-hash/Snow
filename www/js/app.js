@@ -1,4 +1,4 @@
-// Snow — apka do trackera na deskę. Ekrany: Dzień, Zjazd, Ustawienia.
+// Snow — apka do trackera na deskę. Ekrany: Dzień, Zjazd, Mapa, Ustawienia.
 import {
   resolveTs, dayKey, daySummary, fmtNum, fmtDur, fmtClock, fmtDate, plural, runTip, coachRunText, coachJumpText,
 } from './logic.js';
@@ -8,12 +8,13 @@ import { GpsLogger } from './gps.js';
 import { Coach } from './coach.js';
 import * as ch from './charts.js';
 import { isNative, hasUpdater, currentBuild, checkUpdate, applyUpdate, markStarted, openInstallSettings, RELEASE_PAGE } from './updater.js';
+import { createMapa, EDITOR_URL } from './gory/mapa.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const S = {
-  view: 'day',            // day | run | settings
+  view: 'day',            // day | run | map | settings
   day: dayKey(Date.now()),
   runKey: null,           // wybrany zjazd
   chart: 'e',             // e = kąt, g = przeciążenia
@@ -51,7 +52,7 @@ const gps = new GpsLogger({
   onLog: (t) => log(t),
   // nowe punkty GPS: przelicz prędkości i dystans zjazdów (najwyżej co 30 s)
   onFlush: () => {
-    if (S.view === 'settings' || Date.now() - gpsRefresh < 30000) return;
+    if (S.view === 'settings' || S.view === 'map' || Date.now() - gpsRefresh < 30000) return;
     gpsRefresh = Date.now();
     loadDay().then(render).catch(() => {});
   },
@@ -153,7 +154,7 @@ async function onReport(d) {
       coach.say(coachRunText(run || rep, run ? run.no : (S.sum ? S.sum.count : 1)));
     } else if (d.t === 'jump') coach.say(coachJumpText(d));
   }
-  if (S.view !== 'settings') render();
+  if (S.view === 'day' || S.view === 'run') render();
 }
 
 async function loadDay() {
@@ -343,6 +344,37 @@ function runView() {
     <section class="card tip"><span class="h">Wskazówka</span><p>${esc(runTip(r))}</p></section>`;
 }
 
+// ---------- Mapa (góry) ----------
+const mapa = createMapa({ toast, esc, log: (t) => log(t), rerender: () => { if (S.view === 'map') render(); } });
+
+function ghCard() {
+  const c = store.getSetting('gh', null);
+  return `<section class="card set">
+      <span class="h">Góry na GitHubie</span>
+      <p class="dim">Prywatne repo, przez które apka wymienia góry z edytorem na komputerze. Token tworzysz na GitHubie (fine-grained, tylko repo z górami, Contents: Read and write).</p>
+      ${c ? `<div class="kv"><span>Repo</span><b>${esc(c.owner)}/${esc(c.repo)}</b></div>` : ''}
+      <label class="fld"><span>Token</span><input type="password" id="ghToken" value="${esc(c ? c.token : '')}" placeholder="github_pat_…" autocomplete="off"></label>
+      <label class="fld"><span>Repo</span><input type="text" id="ghRepo" value="${esc(c ? c.repo : 'snow-gory')}" autocapitalize="off"></label>
+      <div class="btns"><button class="btn lime" data-act="gh-save">${c ? 'Zapisz' : 'Połącz'}</button>${c ? '<button class="btn ghost" data-act="gh-forget">Odłącz</button>' : ''}</div>
+      <p class="dim">Edytor na komputerze: <a href="${EDITOR_URL}" target="_blank" rel="noopener">${EDITOR_URL.replace('https://', '')}</a></p>
+    </section>`;
+}
+
+async function ghSave() {
+  const cfg = { token: ($('#ghToken').value || '').trim(), repo: ($('#ghRepo').value || '').trim() || 'snow-gory' };
+  if (!cfg.token) return toast('Wklej token z GitHuba');
+  toast('Sprawdzam…');
+  try {
+    cfg.owner = await new window.SnowGory.GitHub(cfg).check();
+    store.setSetting('gh', cfg);
+    toast(`Połączono z ${cfg.owner}/${cfg.repo}`);
+    render();
+    mapa.sync(true);
+  } catch (e) {
+    toast('Nie połączono: ' + e.message);
+  }
+}
+
 // ---------- widok: Ustawienia ----------
 let update = null;
 let updating = false;
@@ -399,6 +431,7 @@ function settingsView() {
       <label class="sw"><span><b>Trener w słuchawkach</b><small>Podsumowanie po każdym zjeździe i po skoku.</small></span><input type="checkbox" data-act="coach" ${settings.coach ? 'checked' : ''}></label>
       <div class="btns"><button class="btn ghost" data-act="coach-test">Test głosu</button></div>
     </section>
+    ${ghCard()}
     <section class="card set">
       <span class="h">Aktualizacje</span>
       <div id="updBox">${updBox()}</div>
@@ -413,9 +446,10 @@ function settingsView() {
 // ---------- renderowanie i akcje ----------
 function render() {
   const v = $('#view');
-  v.innerHTML = S.view === 'run' ? runView() : S.view === 'settings' ? settingsView() : dayView();
+  v.innerHTML = S.view === 'run' ? runView() : S.view === 'settings' ? settingsView() : S.view === 'map' ? mapa.view(snowChip()) : dayView();
   document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.view === S.view));
   if (S.view === 'day') updateLive();
+  if (S.view === 'map') mapa.afterRender();
   if (S.view === 'settings') {
     currentBuild().then((b) => {
       const a = $('#about');
@@ -428,11 +462,15 @@ function go(view) {
   S.view = view;
   render();
   window.scrollTo(0, 0);
+  if (view === 'map') mapa.enter().catch((e) => toast(e.message));
 }
 
 async function onAct(el) {
   const a = el.dataset.act;
   if (a === 'go') return go(el.dataset.view);
+  if (a.startsWith('m-')) return mapa.act(a, el);
+  if (a === 'gh-save') return ghSave();
+  if (a === 'gh-forget') { store.setSetting('gh', null); toast('Odłączono GitHuba'); return render(); }
   if (a === 'chip') {
     if (S.link === 'nodevice') return doPair();
     if (S.link === 'disconnected' || S.link === 'btoff') return link.start();

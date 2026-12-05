@@ -1,0 +1,51 @@
+name: Edytor gór na GitHub Pages
+
+# Wystawia edytor gór pod https://loop-hash.github.io/Snow/edytor/
+# (tylko pliki edytora, bez reszty apki). Jednorazowo: Settings -> Pages -> Source: GitHub Actions.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'www/edytor/**'
+      - 'www/js/gory/**'
+      - 'www/vendor/three.min.js'
+      - 'www/vendor/OrbitControls.js'
+      - 'www/fonts.css'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}edytor/
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Złóż stronę
+        run: |
+          mkdir -p _site/vendor _site/js
+          cp -r www/edytor _site/edytor
+          cp -r www/js/gory _site/js/gory
+          cp www/vendor/three.min.js www/vendor/OrbitControls.js _site/vendor/
+          cp -r www/fonts www/fonts.css _site/
+          printf '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=edytor/"><a href="edytor/">Edytor gór Snow</a>\n' > _site/index.html
+          find _site -type f | sort
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v4

@@ -2,7 +2,7 @@
 import { dayKey, reportKey } from './logic.js';
 
 const DB_NAME = 'snow';
-const DB_VER = 1;
+const DB_VER = 2;   // 2: góry
 let dbp = null;
 
 function db() {
@@ -16,6 +16,7 @@ function db() {
           s.createIndex('day', 'day');
         }
         if (!d.objectStoreNames.contains('gps')) d.createObjectStore('gps', { keyPath: 't' });
+        if (!d.objectStoreNames.contains('gory')) d.createObjectStore('gory', { keyPath: 'id' });
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
@@ -108,4 +109,30 @@ export function setSetting(name, value) {
   try {
     localStorage.setItem(PREFIX + name, JSON.stringify(value));
   } catch (e) { /* pełna pamięć - trudno */ }
+}
+
+// ---------- góry (teren jako JSON z base64, obiekty, stan synchronizacji z GitHubem) ----------
+export async function putMountain(rec) {
+  const d = await db();
+  const tx = d.transaction('gory', 'readwrite');
+  tx.objectStore('gory').put(rec);
+  await done(tx);
+  return rec;
+}
+
+export async function getMountain(id) {
+  const d = await db();
+  return all(d.transaction('gory').objectStore('gory').get(id));
+}
+
+export async function allMountains() {
+  const d = await db();
+  return all(d.transaction('gory').objectStore('gory').getAll());
+}
+
+export async function deleteMountain(id) {
+  const d = await db();
+  const tx = d.transaction('gory', 'readwrite');
+  tx.objectStore('gory').delete(id);
+  await done(tx);
 }

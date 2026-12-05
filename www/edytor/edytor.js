@@ -2,7 +2,7 @@
 // Paczka .snowgora.json: siatka terenu (EPSG:2180), drzewa, obiekty. Ten sam format czyta apka Snow.
 {
 'use strict';
-const VER = '0.1';
+const VER = '0.2';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -10,30 +10,9 @@ const uid = () => 'o' + Date.now().toString(36) + Math.random().toString(36).sli
 const slug = (s) => (String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ł/g, 'l').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'gora').slice(0, 60);
 let toastT = 0;
 function toast(msg, ms = 2800) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(() => (t.style.display = 'none'), ms); }
-const use = async (n) => { try { return window.claude && window.claude.use ? await window.claude.use(n) : null; } catch (e) { return null; } };
-const b64ToBuf = (t) => { const b = atob(t.trim()), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u.buffer; };
-const bufToB64 = (buf) => { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
 
-// ---------- PUWG 1992 (EPSG:2180) <-> WGS84 ----------
-const GEO = (() => {
-  const a = 6378137, f = 1 / 298.257222101, e2 = f * (2 - f), ep2 = e2 / (1 - e2), k0 = 0.9993, FE = 500000, FN = -5300000, L0 = 19 * Math.PI / 180;
-  const e4 = e2 * e2, e6 = e4 * e2, m0 = 1 - e2 / 4 - 3 * e4 / 64 - 5 * e6 / 256;
-  const M = (p) => a * (m0 * p - (3 * e2 / 8 + 3 * e4 / 32 + 45 * e6 / 1024) * Math.sin(2 * p) + (15 * e4 / 256 + 45 * e6 / 1024) * Math.sin(4 * p) - (35 * e6 / 3072) * Math.sin(6 * p));
-  function fwd(lon, lat) {
-    const p = lat * Math.PI / 180, s = Math.sin(p), c = Math.cos(p), t = Math.tan(p), N = a / Math.sqrt(1 - e2 * s * s), T = t * t, C = ep2 * c * c, A = (lon * Math.PI / 180 - L0) * c;
-    return [FE + k0 * N * (A + (1 - T + C) * A ** 3 / 6 + (5 - 18 * T + T * T + 72 * C - 58 * ep2) * A ** 5 / 120),
-      FN + k0 * (M(p) + N * t * (A * A / 2 + (5 - T + 9 * C + 4 * C * C) * A ** 4 / 24 + (61 - 58 * T + T * T + 600 * C - 330 * ep2) * A ** 6 / 720))];
-  }
-  function inv(x, y) {
-    const mu = (y - FN) / k0 / (a * m0), e1 = (1 - Math.sqrt(1 - e2)) / (1 + Math.sqrt(1 - e2));
-    const p1 = mu + (3 * e1 / 2 - 27 * e1 ** 3 / 32) * Math.sin(2 * mu) + (21 * e1 * e1 / 16 - 55 * e1 ** 4 / 32) * Math.sin(4 * mu) + (151 * e1 ** 3 / 96) * Math.sin(6 * mu) + (1097 * e1 ** 4 / 512) * Math.sin(8 * mu);
-    const s = Math.sin(p1), c = Math.cos(p1), t = Math.tan(p1), C1 = ep2 * c * c, T1 = t * t, N1 = a / Math.sqrt(1 - e2 * s * s), R1 = a * (1 - e2) / Math.pow(1 - e2 * s * s, 1.5), D = (x - FE) / (N1 * k0);
-    const lat = p1 - (N1 * t / R1) * (D * D / 2 - (5 + 3 * T1 + 10 * C1 - 4 * C1 * C1 - 9 * ep2) * D ** 4 / 24 + (61 + 90 * T1 + 298 * C1 + 45 * T1 * T1 - 252 * ep2 - 3 * C1 * C1) * D ** 6 / 720);
-    const lon = L0 + (D - (1 + 2 * T1 + C1) * D ** 3 / 6 + (5 - 2 * C1 + 28 * T1 - 3 * C1 * C1 + 8 * ep2 + 24 * T1 * T1) * D ** 5 / 120) / c;
-    return [lon * 180 / Math.PI, lat * 180 / Math.PI];
-  }
-  return { fwd, inv };
-})();
+const G = window.SnowGory, GEO = G.GEO;
+const QS = new URLSearchParams(location.search), VIEW = QS.get('view'), EMBED = QS.has('embed');
 
 // ---------- katalog obiektów ----------
 const LIFT = {
@@ -52,11 +31,11 @@ const WALL = { drewno: 0x8a5a3c, bialy: 0xe8e4dc, szary: 0x8d939b };
 const ROOF = { grafit: 0x40454d, czerwony: 0x8e3b33, snieg: 0xf3f5f8 };
 const DIFF = { zielona: '#2fa66a', niebieska: '#3b82f6', czerwona: '#e5484d', czarna: '#1c1d21' };
 const TOOLS = [
-  ['select', 'ti-pointer', 'Zaznacz', 'V'], ['lift', 'ti-cable-car', 'Wyciąg', 'W'], ['building', 'ti-building-cottage', 'Budynek', 'B'],
-  ['lamp', 'ti-bulb', 'Lampa', 'L'], ['lamprow', 'ti-bulbs', 'Rząd lamp', 'K'], ['cannon', 'ti-snowflake', 'Armatka', 'A'],
+  ['select', 'ti-pointer', 'Zaznacz', 'V'], ['lift', 'ti-aerial-lift', 'Wyciąg', 'W'], ['building', 'ti-building-cottage', 'Budynek', 'B'],
+  ['lamp', 'ti-bulb', 'Lampa', 'L'], ['lamprow', 'ti-lamp', 'Rząd lamp', 'K'], ['cannon', 'ti-snowflake', 'Armatka', 'A'],
   ['piste', 'ti-route', 'Trasa', 'T'], ['label', 'ti-tag', 'Napis', 'N'],
 ];
-const ICON = { lift: 'ti-cable-car', building: 'ti-building-cottage', lamp: 'ti-bulb', lamprow: 'ti-bulbs', cannon: 'ti-snowflake', piste: 'ti-route', label: 'ti-tag' };
+const ICON = { lift: 'ti-aerial-lift', building: 'ti-building-cottage', lamp: 'ti-bulb', lamprow: 'ti-lamp', cannon: 'ti-snowflake', piste: 'ti-route', label: 'ti-tag' };
 const KIND = { lift: 'Wyciąg', building: 'Budynek', lamp: 'Lampa', lamprow: 'Rząd lamp', cannon: 'Armatka śnieżna', piste: 'Trasa', label: 'Napis' };
 
 // ---------- stan ----------
@@ -423,30 +402,44 @@ function restore(snap) { S.objects = JSON.parse(snap); lastSnap = snap; updatedA
 function undo() { if (!hist.length) return; fut.push(lastSnap); restore(hist.pop()); }
 function redo() { if (!fut.length) return; hist.push(lastSnap); restore(fut.pop()); }
 function undoBtns() { $('undo').disabled = !hist.length; $('redo').disabled = !fut.length; }
-let db = null, saveT = 0, saving = false, again = false;
-const lsKey = () => 'snowgory:' + P.id;
+// ---------- zapis: prywatne repo na GitHubie + kopia robocza w przeglądarce ----------
+let gh = null, cur = { id: null, shaT: null, shaO: null }, saveT = 0, saving = false, again = false;
+const ghCfg = () => { try { return JSON.parse(localStorage.getItem('snowgory:gh') || 'null'); } catch (e) { return null; } };
+function setGH(cfg) { gh = cfg && cfg.token ? new G.GitHub(cfg) : null; }
+const lsKey = () => 'snowgory:draft:' + P.id;
 function cloudMsg(t) { $('cloud').textContent = t; }
-function scheduleSave() { try { localStorage.setItem(lsKey(), JSON.stringify({ objects: S.objects, updatedAt, name: P.name })); } catch (e) { /* brak pamięci przeglądarki */ } cloudMsg(db ? 'zapisuję…' : 'zapisano w tej przeglądarce'); clearTimeout(saveT); saveT = setTimeout(saveCloud, 1200); }
-async function saveCloud() {
-  if (!db) return; if (saving) { again = true; return; }
-  saving = true;
-  try { await db.doc('gory/' + P.id).set({ v: 1, name: P.name, objects: S.objects, updatedAt }); cloudMsg('zapisano'); }
-  catch (e) { cloudMsg(e && e.code === 'invalid_argument' ? 'tylko podgląd, bez zapisu' : 'nie zapisano, spróbuję ponownie'); if (e && e.code === 'unavailable') setTimeout(saveCloud, 4000); }
-  saving = false; if (again) { again = false; saveCloud(); }
+function scheduleSave() {
+  if (VIEW || !P) return;
+  try { localStorage.setItem(lsKey(), JSON.stringify({ objects: S.objects, updatedAt, name: P.name })); } catch (e) { /* pełna pamięć */ }
+  if (!gh) { cloudMsg('zapisano w tej przeglądarce'); return; }
+  cloudMsg('niezapisane zmiany…'); clearTimeout(saveT); saveT = setTimeout(saveGH, 5000);
 }
-function loadLocal() { try { const j = JSON.parse(localStorage.getItem(lsKey()) || 'null'); return j && Array.isArray(j.objects) ? j : null; } catch (e) { return null; } }
-async function loadCloud() {
-  db = await use('db');
-  if (!db) { cloudMsg('zapis tylko w tej przeglądarce'); return; }
-  const t = setTimeout(() => cloudMsg('chmura nie odpowiada, zapis lokalny'), 10000);
+async function saveGH() {
+  clearTimeout(saveT); saveT = 0;
+  if (!gh || !P || VIEW) return;
+  if (saving) { again = true; return; }
+  saving = true; cloudMsg('zapisuję na GitHubie…');
+  const doc = G.objectsDoc(P, S.objects, updatedAt, 'edytor');
   try {
-    const snap = await db.doc('gory/' + P.id).get(); clearTimeout(t);
-    const d = snap.exists ? snap.data() : null;
-    if (d && Array.isArray(d.objects) && (d.updatedAt || 0) > updatedAt) { S.objects = JSON.parse(JSON.stringify(d.objects)); updatedAt = d.updatedAt; lastSnap = JSON.stringify(S.objects); hist = []; fut = []; rebuildAll(); undoBtns(); }
-    else if (updatedAt && (!d || (d.updatedAt || 0) < updatedAt)) saveCloud();
-    cloudMsg('zapisano');
-  } catch (e) { clearTimeout(t); cloudMsg('zapis tylko w tej przeglądarce'); }
+    if (!cur.shaT) cur.shaT = await gh.putTerrain(P, null, 'Edytor');
+    try { cur.shaO = await gh.putObjects(P.id, doc, cur.shaO, 'Edytor'); }
+    catch (e) {
+      if (e.code !== 409) throw e;
+      const m = (await gh.listMountains()).find((x) => x.id === P.id);
+      cur.shaO = await gh.putObjects(P.id, doc, m && m.shaO, 'Edytor');
+      toast('Na GitHubie była inna wersja tej góry. Zapisałem twoje zmiany na wierzchu.', 4500);
+    }
+    try { localStorage.removeItem(lsKey()); } catch (e) { /* */ }
+    cloudMsg('zapisano na GitHubie ' + new Date().toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' }));
+  } catch (e) {
+    cloudMsg('nie zapisano: ' + e.message);
+    if (e.code !== 401 && e.code !== 403) saveT = setTimeout(saveGH, 15000);
+  }
+  saving = false; if (again) { again = false; saveGH(); }
 }
+function loadDraft() { try { const j = JSON.parse(localStorage.getItem(lsKey()) || 'null'); return j && Array.isArray(j.objects) ? j : null; } catch (e) { return null; } }
+addEventListener('beforeunload', (e) => { if (gh && saveT) { saveGH(); e.preventDefault(); e.returnValue = ''; } });
+
 
 // ---------- wybieranie punktów na terenie ----------
 const rc = new THREE.Raycaster(), ndc = new THREE.Vector2();
@@ -474,7 +467,7 @@ const cvs = renderer.domElement;
 let down = null, drag = null, rafEdit = 0;
 cvs.addEventListener('contextmenu', (e) => e.preventDefault());
 cvs.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0) return;
+  if (e.button !== 0 || VIEW) return;
   setNdc(e); down = { x: e.clientX, y: e.clientY };
   const key = getSel() ? pickHandle() : null;
   if (key) { drag = { key }; ctl.enabled = false; cvs.setPointerCapture(e.pointerId); return; }
@@ -496,7 +489,7 @@ cvs.addEventListener('pointermove', (e) => {
   updateDraftLine(hit);
 });
 cvs.addEventListener('pointerup', (e) => {
-  if (e.button !== 0) return;
+  if (e.button !== 0 || VIEW) return;
   const moved = down ? Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5 : true; down = null;
   if (drag) { drag = null; ctl.enabled = true; try { cvs.releasePointerCapture(e.pointerId); } catch (x) { /* */ } const o = getSel(); if (o) { rebuild(o); refreshSel(); } commit(); renderPanel(); return; }
   if (moved) return;
@@ -600,7 +593,7 @@ function renderPanel() {
   const cnt = (t) => S.objects.filter((o) => o.t === t).length, nT = P ? P.trees.length / 3 : 0;
   const list = S.objects.map((o) => `<button data-id="${o.id}" class="${o.id === S.sel ? 'on' : ''}"><i class="ti ${ICON[o.t]}"></i>${esc(o.name || o.text || KIND[o.t])}</button>`).join('');
   p.innerHTML = `<div class="sec"><h3>Góra</h3><h2>${esc(P ? P.name : '')}</h2>
-    <div class="stats"><div><b>${P ? (P.zmax).toFixed(0) : 0} m</b><span>różnica wysokości</span></div><div><b>${P ? (P.w / 1000).toFixed(2) + '×' + (P.h / 1000).toFixed(2) : ''} km</b><span>obszar, siatka ${P ? P.step : ''} m</span></div><div><b>${nT.toLocaleString('pl-PL')}</b><span>drzew z danych</span></div><div><b>${cnt('lift')}</b><span>wyciągów</span></div></div></div>
+    <div class="stats"><div><b>${P ? (P.zmax).toFixed(0) : 0} m</b><span>różnica wysokości</span></div><div><b>${P ? (P.w / 1000).toFixed(2) + '×' + (P.h / 1000).toFixed(2) : ''} km</b><span>obszar, siatka ${P ? P.step : ''} m</span></div><div><b>${nT.toLocaleString('pl-PL')}</b><span>drzew z danych</span></div><div><b>${cnt('lift')}</b><span>${G.ile(cnt('lift'), G.W.lift).split(' ')[1]}</span></div></div></div>
     <div class="sec"><h3>Warstwy</h3>
       ${[['las', 'Las'], ['zjazdy', 'Twoje zjazdy'], ['obiekty', 'Obiekty'], ['napisy', 'Napisy'], ['cienie', 'Cienie']].map(([k, l]) => `<label class="chk"><input type="checkbox" data-lay="${k}" ${S.lay[k] ? 'checked' : ''}> ${l}</label>`).join('')}
       <label class="chk"><input type="checkbox" id="contour" ${S.contour ? 'checked' : ''}> Poziomice co 10 m</label></div>
@@ -639,7 +632,7 @@ function focusOn(o) {
   ctl.target.copy(T); cam.position.copy(T).add(dir.setLength(dist)); ctl.update();
 }
 addEventListener('keydown', (e) => {
-  if (e.target.closest('input,select,textarea') || $('modal').classList.contains('on')) return;
+  if (VIEW || e.target.closest('input,select,textarea') || $('modal').classList.contains('on')) return;
   const k = e.key.toLowerCase();
   if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); redo(); return; }
@@ -652,177 +645,176 @@ addEventListener('keydown', (e) => {
 });
 $('undo').onclick = undo; $('redo').onclick = redo;
 $('night').onclick = () => setNight(!S.night);
-$('mname').addEventListener('change', (e) => { if (!P) return; P.name = e.target.value.trim() || P.name; e.target.value = P.name; renderPanel(); scheduleSave(); });
+$('mname').addEventListener('change', (e) => { if (!P || VIEW) return; P.name = e.target.value.trim() || P.name; e.target.value = P.name; renderPanel(); scheduleSave(); });
 
-// ---------- eksport ----------
-function packJSON() {
-  return JSON.stringify({ format: 'snowgora', v: 1, id: P.id, name: P.name, crs: 'EPSG:2180', x0: P.x0, y0: P.y0, step: P.step, nx: P.nx, ny: P.ny, zmin: P.zmin, zs: P.zs, ts: P.ts, th: P.th,
-    dem: bufToB64(P.dem.buffer), trees: bufToB64(P.trees.buffer), objects: S.objects, tool: 'Snow edytor gór ' + VER, saved: new Date().toISOString() });
+// ---------- otwieranie gór ----------
+function openMountain(t, objects, meta = {}) {
+  P = t; P.runs = meta.runs || [];
+  cur = { id: t.id, shaT: meta.shaT || null, shaO: meta.shaO || null };
+  $('mname').value = P.name;
+  S.sel = null; S.draft = null; hist = []; fut = [];
+  const d = VIEW ? null : loadDraft(), remoteT = meta.updatedAt || 0, useDraft = d && (d.updatedAt || 0) > remoteT;
+  if (useDraft) { S.objects = d.objects; updatedAt = d.updatedAt; } else { S.objects = objects || []; updatedAt = remoteT || (meta.isNew ? Date.now() : 0); }
+  lastSnap = JSON.stringify(S.objects);
+  buildTerrain(); rebuildAll(); undoBtns();
+  $('sinfo').textContent = `${P.name} · PUWG 1992 · siatka ${P.step} m · ${P.zmin}–${(P.zmin + P.zmax).toFixed(0)} m n.p.m.`;
+  const l = $('load'); if (l) l.remove();
+  if (VIEW) return;
+  try { localStorage.setItem('snowgory:last', P.id); } catch (e) { /* */ }
+  if (gh && (useDraft || meta.isNew)) saveGH();
+  else cloudMsg(gh ? 'zapisano na GitHubie' : 'tylko w tej przeglądarce');
 }
-$('exp').onclick = async () => {
-  const dl = await use('downloads'), name = P.id + '.snowgora.json';
-  if (!dl) { toast('Zapisywanie plików nie działa w tym widoku. Otwórz edytor na claude.ai w przeglądarce.', 5000); return; }
-  try { await dl.save({ filename: name, data: new Blob([packJSON()]) }); toast('Zapisano ' + name + '. Ten plik wczytasz w apce Snow: Importuj górę.', 4500); }
-  catch (e) { toast(e && e.code === 'declined' ? 'Anulowano zapis.' : 'Nie udało się zapisać pliku: ' + ((e && e.message) || e), 4500); }
-};
+async function openFromGH(id) {
+  cloudMsg('pobieram górę…');
+  const [t, doc, list] = await Promise.all([gh.getTerrain(id), gh.getObjects(id).catch(() => null), gh.listMountains()]);
+  const m = list.find((x) => x.id === id) || {};
+  openMountain(t, doc ? doc.objects : [], { shaT: m.shaT, shaO: m.shaO, updatedAt: doc ? doc.updatedAt : 0 });
+}
+async function freeId(t) {   // nowa góra nie może nadpisać innej o tej samej nazwie
+  if (!gh) return;
+  const ids = new Set((await gh.listMountains()).map((m) => m.id)); let id = t.id, k = 2;
+  while (ids.has(id)) id = t.id + '-' + k++;
+  t.id = id;
+}
+function appDB(id) {   // podgląd w apce: góra z pamięci apki (ta sama strona)
+  return new Promise((res, rej) => {
+    const r = indexedDB.open('snow');
+    r.onsuccess = () => { const d = r.result; if (!d.objectStoreNames.contains('gory')) { res(null); return; } const q = d.transaction('gory').objectStore('gory').get(id); q.onsuccess = () => res(q.result || null); q.onerror = () => rej(q.error); };
+    r.onerror = () => rej(r.error);
+  });
+}
 
-// ---------- import ----------
+// ---------- okna ----------
 function modal(html) { $('dlg').innerHTML = html; $('modal').classList.add('on'); }
 function closeModal() { $('modal').classList.remove('on'); }
 $('modal').addEventListener('click', (e) => { if (e.target.id === 'modal' || e.target.closest('[data-close]')) closeModal(); });
-function overpassQuery() {
-  const c = [[0, 0], [P.w, 0], [0, P.h], [P.w, P.h]].map(([x, y]) => GEO.inv(P.x0 + x, P.y0 + y));
-  const s = Math.min(...c.map((v) => v[1])).toFixed(5), n = Math.max(...c.map((v) => v[1])).toFixed(5), w = Math.min(...c.map((v) => v[0])).toFixed(5), e = Math.max(...c.map((v) => v[0])).toFixed(5), bb = `${s},${w},${n},${e}`;
-  return `[out:json][timeout:60];\n(\n  way["aerialway"](${bb});\n  way["piste:type"="downhill"](${bb});\n  way["building"](${bb});\n);\nout geom;`;
+
+function ghDialog(first) {
+  const c = ghCfg() || {};
+  modal(`<h2>${first ? 'Edytor gór Snow' : 'GitHub'}</h2>
+    <p>Góry zaimportowane w apce Snow trafiają do twojego prywatnego repo na GitHubie. Wklej tu ten sam token co w apce (Ustawienia → Góry na GitHubie). Token zostaje tylko w tej przeglądarce.</p>
+    <div class="f"><label for="gtok">Token</label><input type="password" id="gtok" value="${esc(c.token || '')}" placeholder="github_pat_…" autocomplete="off"></div>
+    <div class="f"><label for="grepo">Repo</label><input type="text" id="grepo" value="${esc(c.repo || 'snow-gory')}"></div>
+    <p id="gmsg"></p>
+    <div class="row">${c.token ? '<button class="btn" id="gout">Odłącz</button>' : ''}<span class="sp"></span>${first ? '<button class="btn" id="goff">Na razie bez GitHuba</button>' : '<button class="btn" data-close>Anuluj</button>'}<button class="btn pri" id="gok">Połącz</button></div>`);
+  $('gok').onclick = async () => {
+    const cfg = { token: $('gtok').value.trim(), repo: $('grepo').value.trim() || 'snow-gory' }; if (!cfg.token) { $('gmsg').textContent = 'Wklej token.'; return; }
+    $('gmsg').textContent = 'Sprawdzam…'; $('gok').disabled = true;
+    try { cfg.owner = await new G.GitHub(cfg).check(); localStorage.setItem('snowgory:gh', JSON.stringify(cfg)); setGH(cfg); closeModal(); toast('Połączono z ' + cfg.owner + '/' + cfg.repo); if (P) saveGH(); showMountains(); }
+    catch (e) { $('gmsg').textContent = 'Nie udało się: ' + e.message; $('gok').disabled = false; }
+  };
+  if ($('gout')) $('gout').onclick = () => { try { localStorage.removeItem('snowgory:gh'); } catch (e) { /* */ } setGH(null); closeModal(); cloudMsg('tylko w tej przeglądarce'); };
+  if ($('goff')) $('goff').onclick = () => { closeModal(); importDialog(); };
 }
-$('imp').onclick = () => {
+async function showMountains() {
+  modal(`<h2>Twoje góry</h2><div id="mlist" class="mlist"><p>${gh ? 'Pobieram listę z GitHuba…' : 'Połącz GitHuba, żeby widzieć góry z apki.'}</p></div>
+    <div class="row"><button class="btn" id="mnew"><i class="ti ti-mountain"></i>Nowa z geoportalu</button><button class="btn" id="mgh"><i class="ti ti-brand-github"></i>GitHub</button><span class="sp"></span><button class="btn" data-close>Zamknij</button></div>`);
+  $('mnew').onclick = () => importDialog(); $('mgh').onclick = () => ghDialog();
+  if (!gh) return;
+  try {
+    const list = await gh.listMountains(), docs = await Promise.all(list.map((m) => gh.getObjects(m.id).catch(() => null)));
+    const box = $('mlist'); if (!box) return;
+    box.innerHTML = list.length ? list.map((m, i) => { const d = docs[i]; return `<button class="mrow ${P && P.id === m.id ? 'on' : ''}" data-id="${esc(m.id)}"><b>${esc((d && d.name) || m.id)}</b><span>${d ? G.ile(d.objects.length, G.W.obj) : 'bez obiektów'}${d && d.updatedAt ? ' · zmiany ' + new Date(d.updatedAt).toLocaleString('pl-PL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + (d.by === 'edytor' ? ' w edytorze' : ' w apce') : ''}</span></button>`; }).join('')
+      : '<p>Na GitHubie nie ma jeszcze gór. Zaimportuj pierwszą w apce Snow (Mapa → Importuj górę) albo tutaj.</p>';
+    box.onclick = async (e) => { const b = e.target.closest('[data-id]'); if (!b) return; if (saveT) await saveGH(); closeModal(); try { await openFromGH(b.dataset.id); } catch (x) { toast('Nie otworzono: ' + x.message, 5000); } };
+  } catch (e) { const box = $('mlist'); if (box) box.innerHTML = `<p>Nie pobrano listy: ${esc(e.message)}</p>`; }
+}
+$('gory').onclick = () => showMountains();
+
+// ---------- eksport do pliku ----------
+function downloadText(name, text) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 3000); }
+$('exp').onclick = () => { if (!P) return; downloadText(P.id + '.snowgora.json', JSON.stringify(G.packJSON(P, S.objects))); toast('Pobrano ' + P.id + '.snowgora.json'); };
+
+// ---------- import ----------
+function addOSM(data) {   // bez dublowania tego, co już stoi na stoku
+  const r = G.osmToObjects(data, P, S.objects), near = (p, q, d) => p && q && Math.hypot(p[0] - q[0], p[1] - q[1]) < d;
+  const fresh = r.objects.filter((n) => !S.objects.some((o) => o.t === n.t && (near(o.a, n.a, 12) || near(o.p, n.p, 4) || (o.pts && n.pts && near(o.pts[0], n.pts[0], 12)))));
+  S.objects.push(...fresh); rebuildAll(); commit();
+  return r.text + (fresh.length < r.objects.length ? ` Pominąłem ${r.objects.length - fresh.length} już istniejących.` : '');
+}
+function importDialog() {
   modal(`<h2>Importuj</h2>
-  <div class="opt"><b>Paczka góry Snow (.json)</b><p>Plik zapisany przyciskiem Eksportuj: teren, las i wszystkie obiekty.</p><input type="file" id="fpack" accept=".json,application/json"></div>
-  <div class="opt"><b>Nowa góra z geoportalu</b><p>NMT to rzeźba terenu (wymagany). NMPT to pokrycie terenu, z niego powstaje las (opcjonalny). Możesz dać po kilka arkuszy .asc naraz.</p>
-    <div class="f"><label for="fnmt">NMT .asc</label><input type="file" id="fnmt" accept=".asc,.txt" multiple></div>
-    <div class="f"><label for="fnmpt">NMPT .asc</label><input type="file" id="fnmpt" accept=".asc,.txt" multiple></div>
+  ${P ? `<div class="opt"><b>Wyciągi, trasy i budynki z OpenStreetMap</b><p>Dodaje do góry ${esc(P.name)} to, co jest w OSM w tym obszarze. Już postawione obiekty nie zdublują się.</p>
+    <div class="row"><button class="btn pri" id="osmgo"><i class="ti ti-download"></i>Pobierz z OpenStreetMap</button></div>
+    <details><summary>Albo plik z overpass-turbo</summary><pre id="oq"></pre><div class="row"><button class="btn" id="copyq"><i class="ti ti-copy"></i>Kopiuj zapytanie</button><a class="btn" href="https://overpass-turbo.eu/" target="_blank" rel="noopener"><i class="ti ti-external-link"></i>overpass-turbo.eu</a></div><input type="file" id="fosm" accept=".geojson,.json"></details></div>` : ''}
+  <div class="opt"><b>Nowa góra z geoportalu</b><p>NMT to rzeźba terenu (wymagany), NMPT to pokrycie terenu, z niego powstaje las. Możesz dać po kilka arkuszy .asc naraz.</p>
+    <div class="f"><label for="fnmt">NMT .asc</label><input type="file" id="fnmt" multiple></div>
+    <div class="f"><label for="fnmpt">NMPT .asc</label><input type="file" id="fnmpt" multiple></div>
     <div class="f"><label for="gname">Nazwa</label><input type="text" id="gname" placeholder="np. Szczyrk SMR"></div>
+    <label class="chk"><input type="checkbox" id="gosm" checked> Od razu pobierz wyciągi i trasy z OpenStreetMap</label>
     <div class="row"><button class="btn pri" id="goasc"><i class="ti ti-mountain"></i>Wczytaj teren</button></div></div>
-  <div class="opt"><b>Wyciągi, trasy i budynki z OpenStreetMap</b><p>1. Skopiuj zapytanie. 2. Na overpass-turbo.eu wklej je i kliknij Uruchom. 3. Eksport → GeoJSON → pobierz. 4. Wczytaj plik tutaj.</p>
-    <pre id="oq"></pre><div class="row"><button class="btn" id="copyq"><i class="ti ti-copy"></i>Kopiuj zapytanie</button><a class="btn" href="https://overpass-turbo.eu/" target="_blank" rel="noopener"><i class="ti ti-external-link"></i>overpass-turbo.eu</a></div>
-    <input type="file" id="fosm" accept=".geojson,.json"></div>
+  <div class="opt"><b>Paczka góry (.json)</b><p>Plik zapisany przyciskiem Pobierz plik.</p><input type="file" id="fpack" accept=".json,application/json"></div>
   <div class="row"><span class="sp"></span><button class="btn" data-close>Zamknij</button></div>`);
-  $('oq').textContent = overpassQuery();
-  $('copyq').onclick = async () => { try { await navigator.clipboard.writeText(overpassQuery()); toast('Skopiowano zapytanie.'); } catch (e) { toast('Nie mogę skopiować. Zaznacz tekst ręcznie.'); } };
-  $('fpack').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { const j = JSON.parse(await f.text()); if (j.format !== 'snowgora') throw new Error('to nie jest paczka Snow'); closeModal(); await openPack(j, true); toast('Wczytano ' + j.name + '.'); } catch (x) { toast('Nie wczytano: ' + x.message, 5000); } };
-  $('fosm').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { const n = importOSM(JSON.parse(await f.text())); closeModal(); toast(n); } catch (x) { toast('Nie wczytano: ' + x.message, 5000); } };
+  if (P) {
+    $('oq').textContent = G.overpassQuery(P);
+    $('copyq').onclick = async () => { try { await navigator.clipboard.writeText(G.overpassQuery(P)); toast('Skopiowano zapytanie.'); } catch (e) { toast('Nie mogę skopiować, zaznacz tekst ręcznie.'); } };
+    $('osmgo').onclick = async () => { const b = $('osmgo'); b.disabled = true; b.textContent = 'Pobieram z OpenStreetMap…'; try { const d = await G.fetchOSM(P); closeModal(); toast(addOSM(d), 5000); } catch (e) { b.disabled = false; b.textContent = 'Spróbuj jeszcze raz'; toast('OpenStreetMap: ' + e.message, 5000); } };
+    $('fosm').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { const n = addOSM(JSON.parse(await f.text())); closeModal(); toast(n, 5000); } catch (x) { toast('Nie wczytano: ' + x.message, 5000); } };
+  }
+  $('fpack').onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try { const pk = G.packFrom(JSON.parse(await f.text())); closeModal(); if (saveT) await saveGH(); await freeId(pk.teren); openMountain(pk.teren, pk.objects, { isNew: true }); toast('Wczytano ' + pk.teren.name + '.'); }
+    catch (x) { toast('Nie wczytano: ' + x.message, 5000); }
+  };
   $('goasc').onclick = async () => {
-    const a = [...$('fnmt').files], b = [...$('fnmpt').files]; if (!a.length) { toast('Wybierz co najmniej jeden plik NMT.'); return; }
-    $('goasc').disabled = true; $('goasc').textContent = 'Czytam pliki…';
-    try { const nmt = await Promise.all(a.map(readAsc)), nmpt = await Promise.all(b.map(readAsc)); cropDialog(nmt, nmpt, $('gname').value.trim() || 'Nowa góra'); }
-    catch (x) { toast('Nie wczytano: ' + x.message, 5000); $('goasc').disabled = false; $('goasc').textContent = 'Wczytaj teren'; }
-  };
-};
-async function readAsc(file) {
-  const t = await file.text(); let pos = 0; const H = {};
-  for (let k = 0; k < 6; k++) { const nl = t.indexOf('\n', pos), line = t.slice(pos, nl).trim().split(/\s+/); if (line.length !== 2 || isNaN(+line[1])) break; H[line[0].toLowerCase()] = +line[1]; pos = nl + 1; }
-  const nc = H.ncols, nr = H.nrows, cs = H.cellsize; if (!nc || !nr || !cs) throw new Error(file.name + ': brak nagłówka ASC');
-  const nd = H.nodata_value ?? -9999, data = new Float32Array(nc * nr); let i = 0, num = 0, sign = 1, frac = 0, inNum = false, dot = false, ex = false, exp = 0, es = 1;
-  const push = () => { if (!inNum) return; let v = sign * (num + frac); if (ex) v *= Math.pow(10, es * exp); data[i++] = v === nd ? NaN : v; num = 0; frac = 0; sign = 1; inNum = false; dot = false; ex = false; exp = 0; es = 1; };
-  let scale = 0.1;
-  for (let p = pos; p < t.length && i < data.length; p++) {
-    const c = t.charCodeAt(p);
-    if (c >= 48 && c <= 57) { inNum = true; if (ex) exp = exp * 10 + (c - 48); else if (dot) { frac += (c - 48) * scale; scale *= 0.1; } else num = num * 10 + (c - 48); }
-    else if (c === 46) { dot = true; scale = 0.1; } else if (c === 45) { if (ex) es = -1; else sign = -1; inNum = true; } else if (c === 101 || c === 69) ex = true;
-    else push();
-  }
-  push();
-  const corner = 'xllcorner' in H, x0 = (corner ? H.xllcorner : H.xllcenter) + (corner ? cs / 2 : 0), y0 = (corner ? H.yllcorner : H.yllcenter) + (corner ? cs / 2 : 0);
-  return { nc, nr, cs, x0, y0, data, name: file.name };   // wiersz 0 = północ
-}
-function sampler(grids) {
-  return (x, y) => {
-    for (const g of grids) {
-      const fx = (x - g.x0) / g.cs, fy = (y - g.y0) / g.cs; if (fx < 0 || fy < 0 || fx > g.nc - 1 || fy > g.nr - 1) continue;
-      const i = Math.min(g.nc - 2, Math.floor(fx)), j = Math.min(g.nr - 2, Math.floor(fy)), u = fx - i, v = fy - j, r0 = g.nr - 1 - j, r1 = r0 - 1, d = g.data, n = g.nc;
-      const a = d[r0 * n + i], b = d[r0 * n + i + 1], c = d[r1 * n + i], e = d[r1 * n + i + 1];
-      const val = (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + e * u) * v; if (!isNaN(val)) return val;
-      const nn = d[Math.round(g.nr - 1 - fy) * n + Math.round(fx)]; if (!isNaN(nn)) return nn;
-    }
-    return NaN;
+    const a = [...$('fnmt').files], b = [...$('fnmpt').files], osm = $('gosm').checked; if (!a.length) { toast('Wybierz co najmniej jeden plik NMT.'); return; }
+    const btn = $('goasc'); btn.disabled = true; btn.textContent = 'Czytam pliki…';
+    try {
+      const nmt = [], nmpt = [];
+      for (const f of a) nmt.push(G.parseAsc(await f.text(), f.name));
+      for (const f of b) nmpt.push(G.parseAsc(await f.text(), f.name));
+      cropDialog(nmt, nmpt, $('gname').value.trim() || 'Nowa góra', osm);
+    } catch (x) { toast('Nie wczytano: ' + x.message, 5000); btn.disabled = false; btn.textContent = 'Wczytaj teren'; }
   };
 }
-function cropDialog(nmt, nmpt, name) {
-  const minX = Math.min(...nmt.map((g) => g.x0)), minY = Math.min(...nmt.map((g) => g.y0)), maxX = Math.max(...nmt.map((g) => g.x0 + (g.nc - 1) * g.cs)), maxY = Math.max(...nmt.map((g) => g.y0 + (g.nr - 1) * g.cs));
-  const Wd = maxX - minX, Hd = maxY - minY, f = Math.max(Wd, Hd) / 520, cw = Math.round(Wd / f), ch = Math.round(Hd / f), zs = sampler(nmt);
-  const z = new Float32Array(cw * ch); let lo = 1e9, hi = -1e9;
-  for (let j = 0; j < ch; j++) for (let i = 0; i < cw; i++) { const v = zs(minX + i * f, maxY - j * f); z[j * cw + i] = v; if (!isNaN(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }
-  modal(`<h2>Wybierz obszar</h2><p style="color:var(--mute);margin:0">Przeciągnij prostokąt wokół stoku. Im mniejszy obszar, tym dokładniejsza siatka.</p><canvas id="cropc" width="${cw}" height="${ch}"></canvas><p id="cinfo" style="margin:0"></p><div class="row"><span class="sp"></span><button class="btn" data-close>Anuluj</button><button class="btn pri" id="cgo">Zbuduj górę</button></div>`);
-  const cv = $('cropc'), g = cv.getContext('2d'), img = g.createImageData(cw, ch);
-  for (let j = 0; j < ch; j++) for (let i = 0; i < cw; i++) {
-    const k = j * cw + i, v = z[k]; if (isNaN(v)) { img.data[k * 4 + 3] = 0; continue; }
-    const dx = (z[j * cw + Math.min(cw - 1, i + 1)] - z[j * cw + Math.max(0, i - 1)]) / (2 * f), dy = (z[Math.max(0, j - 1) * cw + i] - z[Math.min(ch - 1, j + 1) * cw + i]) / (2 * f);
-    const sh = clamp(0.55 + (-dx * 0.7 + dy * 0.7) * 0.9, 0, 1), t = (v - lo) / Math.max(1, hi - lo), c = (0.35 + 0.65 * sh) * (0.75 + 0.25 * t) * 255;
-    img.data[k * 4] = c; img.data[k * 4 + 1] = c * 1.02; img.data[k * 4 + 2] = c * 1.08; img.data[k * 4 + 3] = 255;
-  }
+$('imp').onclick = () => importDialog();
+function cropDialog(nmt, nmpt, name, osm) {
+  const ov = G.overview(nmt, 520), { cw, ch, f } = ov;
+  modal(`<h2>Wybierz obszar</h2><p>Przeciągnij prostokąt wokół stoku. Im mniejszy obszar, tym dokładniejsza siatka.</p><canvas id="cropc" width="${cw}" height="${ch}"></canvas><p id="cinfo"></p><div class="row"><span class="sp"></span><button class="btn" data-close>Anuluj</button><button class="btn pri" id="cgo">Zbuduj górę</button></div>`);
+  const cv = $('cropc'), g = cv.getContext('2d'), img = new ImageData(ov.rgba, cw, ch);
   let R = { x: cw * 0.1, y: ch * 0.1, w: cw * 0.8, h: ch * 0.8 }, a0 = null;
-  const draw = () => { g.putImageData(img, 0, 0); g.fillStyle = 'rgba(0,0,0,.45)'; g.fillRect(0, 0, cw, ch); g.putImageData(img, 0, 0, R.x, R.y, R.w, R.h); g.strokeStyle = '#D4F56A'; g.lineWidth = 2; g.strokeRect(R.x, R.y, R.w, R.h);
-    const wm = R.w * f, hm = R.h * f, st = Math.max(1, Math.ceil(Math.sqrt(wm * hm / 300000))); $('cinfo').textContent = `${(wm / 1000).toFixed(2)} × ${(hm / 1000).toFixed(2)} km, siatka ${st} m, ${nmpt.length ? 'las z NMPT' : 'bez lasu (brak NMPT)'}`; };
+  const draw = () => {
+    g.putImageData(img, 0, 0); g.fillStyle = 'rgba(0,0,0,.45)'; g.fillRect(0, 0, cw, ch); g.putImageData(img, 0, 0, R.x, R.y, R.w, R.h);
+    g.strokeStyle = '#D4F56A'; g.lineWidth = 2; g.strokeRect(R.x, R.y, R.w, R.h);
+    const wm = R.w * f, hm = R.h * f; $('cinfo').textContent = `${(wm / 1000).toFixed(2)} × ${(hm / 1000).toFixed(2)} km, siatka ${G.gridStep(wm, hm)} m, ${nmpt.length ? 'las z NMPT' : 'bez lasu (brak NMPT)'}`;
+  };
   const at = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * cw, (e.clientY - r.top) / r.height * ch]; };
   cv.onpointerdown = (e) => { a0 = at(e); cv.setPointerCapture(e.pointerId); };
   cv.onpointermove = (e) => { if (!a0) return; const b = at(e); R = { x: Math.min(a0[0], b[0]), y: Math.min(a0[1], b[1]), w: Math.max(8, Math.abs(b[0] - a0[0])), h: Math.max(8, Math.abs(b[1] - a0[1])) }; draw(); };
   cv.onpointerup = () => { a0 = null; };
   draw();
-  $('cgo').onclick = () => { $('cgo').disabled = true; $('cgo').textContent = 'Liczę…'; setTimeout(() => { try { const pk = buildPack(nmt, nmpt, name, minX + R.x * f, maxY - (R.y + R.h) * f, R.w * f, R.h * f); closeModal(); openPack(pk, false); toast(`Gotowe: ${pk.name}, ${(pk.trees.length / 3).toLocaleString('pl-PL')} drzew.`, 4000); } catch (x) { toast('Błąd: ' + x.message, 5000); $('cgo').disabled = false; } }, 30); };
-}
-function buildPack(nmt, nmpt, name, X0, Y0, Wm, Hm) {
-  const st = Math.max(1, Math.ceil(Math.sqrt(Wm * Hm / 300000))), nx = Math.floor(Wm / st) + 1, ny = Math.floor(Hm / st) + 1, zs = sampler(nmt), z = new Float32Array(nx * ny);
-  let lo = 1e9, hi = -1e9;
-  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const v = zs(X0 + i * st, Y0 + j * st); z[j * nx + i] = v; if (!isNaN(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }
-  if (lo > hi) throw new Error('w tym obszarze nie ma danych NMT');
-  for (let k = 0; k < z.length; k++) if (isNaN(z[k])) z[k] = lo;
-  const zmin = Math.floor(lo), zsc = hi - zmin > 650 ? 0.02 : 0.01, dem = new Uint16Array(nx * ny);
-  for (let k = 0; k < z.length; k++) dem[k] = Math.round((z[k] - zmin) / zsc);
-  let tr = [];
-  if (nmpt.length) {
-    const ss = sampler(nmpt), cw = Math.floor(Wm) + 1, chh = Math.floor(Hm) + 1, C = new Float32Array(cw * chh);
-    for (let j = 0; j < chh; j++) for (let i = 0; i < cw; i++) { const a = ss(X0 + i, Y0 + j), b = zs(X0 + i, Y0 + j); C[j * cw + i] = isNaN(a) || isNaN(b) ? 0 : clamp(a - b, 0, 45); }
-    const blur = (A) => { const B = new Float32Array(A.length); for (let j = 1; j < chh - 1; j++) for (let i = 1; i < cw - 1; i++) { let s = 0; for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) s += A[(j + dj) * cw + i + di]; B[j * cw + i] = s / 9; } return B; };
-    const Cs = blur(C); let rad = 2;
-    const find = (r) => { const out = []; for (let j = r; j < chh - r; j++) for (let i = r; i < cw - r; i++) { const v = Cs[j * cw + i]; if (v < 4) continue; let mx = true; for (let dj = -r; dj <= r && mx; dj++) for (let di = -r; di <= r; di++) if (Cs[(j + dj) * cw + i + di] > v) { mx = false; break; } if (mx) out.push(i, j, Math.max(v, C[j * cw + i])); } return out; };
-    tr = find(rad); while (tr.length / 3 > 40000 && rad < 6) tr = find(++rad);
-  }
-  const trees = new Uint16Array(tr.length); for (let k = 0; k < tr.length; k += 3) { trees[k] = Math.round(tr[k] * 10); trees[k + 1] = Math.round(tr[k + 1] * 10); trees[k + 2] = Math.round(tr[k + 2] * 100); }
-  return { format: 'snowgora', v: 1, id: slug(name), name, x0: Math.round(X0), y0: Math.round(Y0), step: st, nx, ny, zmin, zs: zsc, ts: 0.1, th: 0.01, dem, trees, objects: [] };
-}
-function importOSM(gj) {
-  if (!gj || !Array.isArray(gj.features)) throw new Error('to nie jest GeoJSON');
-  const to = (c) => { const [x, y] = GEO.fwd(c[0], c[1]); return [x - P.x0, y - P.y0]; }, inside = (p) => p[0] > -50 && p[1] > -50 && p[0] < P.w + 50 && p[1] < P.h + 50;
-  const LK = { chair_lift: 'krzeselko', drag_lift: 'orczyk', 't-bar': 'orczyk', 'j-bar': 'orczyk', platter: 'orczyk', rope_tow: 'orczyk', gondola: 'gondola', cable_car: 'gondola', mixed_lift: 'gondola' };
-  const DF = { novice: 'zielona', easy: 'niebieska', intermediate: 'czerwona', advanced: 'czarna', expert: 'czarna', freeride: 'czarna' };
-  let nl = 0, np = 0, nb = 0;
-  for (const f of gj.features) {
-    const pr = f.properties || {}, g = f.geometry; if (!g) continue;
-    const name = pr.name || pr['piste:name'] || '';
-    if (pr.aerialway && LK[pr.aerialway] && g.type === 'LineString') {
-      let a = to(g.coordinates[0]), b = to(g.coordinates[g.coordinates.length - 1]); if (!inside(a) && !inside(b)) continue;
-      if (hAt(a[0], a[1]) > hAt(b[0], b[1])) [a, b] = [b, a]; const k = LK[pr.aerialway], K = LIFT[k];
-      S.objects.push({ id: uid(), t: 'lift', kind: k, name: name || nextName('lift', K.nazwa), a, b, sp: K.sp, h: K.h, cabs: true }); nl++;
-    } else if (pr['piste:type'] === 'downhill' && g.type === 'LineString') {
-      let pts = g.coordinates.map(to).filter(inside); if (pts.length < 2) continue;
-      if (hAt(pts[0][0], pts[0][1]) < hAt(pts[pts.length - 1][0], pts[pts.length - 1][1])) pts.reverse();
-      S.objects.push({ id: uid(), t: 'piste', name: name || nextName('piste', 'Trasa'), diff: DF[pr['piste:difficulty']] || 'niebieska', w: 30, pts }); np++;
-    } else if (pr.building && (g.type === 'Polygon' || g.type === 'MultiPolygon')) {
-      const ring = (g.type === 'Polygon' ? g.coordinates[0] : g.coordinates[0][0]).map(to); const c = ring.reduce((s, p) => [s[0] + p[0] / ring.length, s[1] + p[1] / ring.length], [0, 0]); if (!inside(c)) continue;
-      let best = 0, ang = 0; for (let i = 1; i < ring.length; i++) { const L = Math.hypot(ring[i][0] - ring[i - 1][0], ring[i][1] - ring[i - 1][1]); if (L > best) { best = L; ang = Math.atan2(ring[i][1] - ring[i - 1][1], ring[i][0] - ring[i - 1][0]); } }
-      const ca = Math.cos(ang), sa = Math.sin(ang), us = ring.map((p) => (p[0] - c[0]) * ca + (p[1] - c[1]) * sa), vs = ring.map((p) => -(p[0] - c[0]) * sa + (p[1] - c[1]) * ca);
-      const w = Math.max(3, Math.max(...us) - Math.min(...us)), d = Math.max(3, Math.max(...vs) - Math.min(...vs)), lv = +pr['building:levels'] || 0, h = +pr.height || (lv ? lv * 3 : (w * d > 300 ? 7 : 4.5));
-      S.objects.push({ id: uid(), t: 'building', preset: 'osm', name: name, p: c, rot: Math.round((ang * 180 / Math.PI + 360) % 360), w: +w.toFixed(1), d: +d.toFixed(1), h, roof: w * d > 400 ? 'plaski' : 'dwuspadowy', wall: 'bialy', roofc: 'grafit' }); nb++;
-    }
-  }
-  rebuildAll(); commit();
-  return `Z OpenStreetMap: ${nl} wyciągów, ${np} tras, ${nb} budynków.`;
+  $('cgo').onclick = () => {
+    const btn = $('cgo'); btn.disabled = true; btn.textContent = 'Liczę teren i las…';
+    setTimeout(async () => {
+      try {
+        const t = G.buildTerrain(nmt, nmpt, name, ov.minX + R.x * f, ov.maxY - (R.y + R.h) * f, R.w * f, R.h * f);
+        let objs = [], msg = '';
+        if (osm) { btn.textContent = 'Pobieram z OpenStreetMap…'; try { const r = G.osmToObjects(await G.fetchOSM(t), t, []); objs = r.objects; msg = ' ' + r.text; } catch (e) { msg = ' OpenStreetMap nie odpowiedział, spróbuj później w Importuj.'; } }
+        if (saveT) await saveGH(); await freeId(t);
+        closeModal(); openMountain(t, objs, { isNew: true });
+        toast(`Gotowe: ${t.name}, ${G.ile(t.trees.length / 3, G.W.tree)}.${msg}`, 6000);
+      } catch (x) { toast('Błąd: ' + x.message, 5000); btn.disabled = false; btn.textContent = 'Zbuduj górę'; }
+    }, 30);
+  };
 }
 
-// ---------- wczytanie paczki ----------
-async function openPack(j, fromFile) {
-  const dem = j.dem instanceof Uint16Array ? j.dem : new Uint16Array(b64ToBuf(j.dem)), tr = j.trees instanceof Uint16Array ? j.trees : (j.trees ? new Uint16Array(b64ToBuf(j.trees)) : new Uint16Array(0));
-  P = { id: j.id || slug(j.name), name: j.name, x0: j.x0, y0: j.y0, step: j.step, nx: j.nx, ny: j.ny, zmin: j.zmin, zs: j.zs || 0.01, ts: j.ts || 0.1, th: j.th || 0.01, dem, trees: tr, runs: j.runs || [] };
-  P.w = (P.nx - 1) * P.step; P.h = (P.ny - 1) * P.step; let mx = 0; for (let k = 0; k < dem.length; k++) if (dem[k] > mx) mx = dem[k]; P.zmax = mx * P.zs;
-  $('mname').value = P.name;
-  S.sel = null; S.draft = null; hist = []; fut = [];
-  const loc = loadLocal();
-  const fileObjs = Array.isArray(j.objects) ? j.objects : [], fileT = j.saved ? Date.parse(j.saved) : 0;
-  if (loc && (loc.updatedAt || 0) > fileT) { S.objects = loc.objects; updatedAt = loc.updatedAt; } else { S.objects = fileObjs; updatedAt = fromFile ? Date.now() : 0; }
-  lastSnap = JSON.stringify(S.objects);
-  buildTerrain(); rebuildAll(); undoBtns();
-  $('sinfo').textContent = `${P.name} · PUWG 1992 · siatka ${P.step} m · ${P.zmin}–${(P.zmin + P.zmax).toFixed(0)} m n.p.m.`;
-  if (fromFile && S.objects.length) scheduleSave();
-  loadCloud();
-}
+// ---------- start ----------
 async function boot() {
   try {
-    const list = await fetch('gory.json').then((r) => r.json()), g = list[0];
-    const [grid, dem, trees] = await Promise.all([fetch(g.grid).then((r) => r.json()), fetch(g.dem).then((r) => r.text()), fetch(g.trees).then((r) => r.text())]);
-    await openPack({ id: g.id, name: g.name, x0: g.x0, y0: g.y0, step: grid.step, nx: grid.nx, ny: grid.ny, zmin: grid.zmin, zs: g.zs, ts: g.ts, th: g.th, dem, trees, runs: grid.runs || [] }, false);
-    $('load').remove();
-  } catch (e) { $('load').textContent = 'Nie udało się wczytać terenu: ' + e.message; }
+    if (VIEW) {
+      document.body.classList.add('viewonly'); if (EMBED) document.body.classList.add('embed');
+      const rec = await appDB(VIEW); if (!rec) throw new Error('nie ma tej góry w pamięci apki');
+      openMountain(G.terenFrom(rec.teren), rec.objects || [], { runs: rec.runs || [] }); return;
+    }
+    setGH(ghCfg());
+    if (!gh) { $('load').textContent = 'Połącz GitHuba albo zaimportuj górę.'; ghDialog(true); return; }
+    let last = null; try { last = localStorage.getItem('snowgory:last'); } catch (e) { /* */ }
+    const list = await gh.listMountains();
+    if (!list.length) { $('load').textContent = 'Na GitHubie nie ma jeszcze gór.'; showMountains(); return; }
+    await openFromGH((list.find((m) => m.id === last) || list[0]).id);
+  } catch (e) { const l = $('load'); if (l) l.textContent = 'Nie udało się wczytać: ' + e.message; cloudMsg(''); }
 }
+
 
 // ---------- pętla ----------
 function resize() { const w = view.clientWidth, h = view.clientHeight; renderer.setSize(w, h, false); cam.aspect = w / Math.max(1, h); cam.updateProjectionMatrix(); }
@@ -838,5 +830,5 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 setTool('select'); undoBtns(); boot(); requestAnimationFrame(frame);
-window.__snow = { S, get P() { return P; }, GEO, hAt, place, setTool, finishDraft, importOSM, buildPack, packJSON, openPack, select, undo, redo, cam, ctl, setNight };
+window.__snow = { S, get P() { return P; }, get cur() { return cur; }, GEO, hAt, place, setTool, finishDraft, addOSM, openMountain, saveGH, select, undo, redo, cam, ctl, setNight };
 }

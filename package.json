@@ -2,11 +2,11 @@
   "name": "snow",
   "version": "0.1.0",
   "private": true,
-  "description": "Snow — tracker na deskę snowboardową (apka na Androida)",
+  "description": "Snow \u2014 tracker na desk\u0119 snowboardow\u0105 (apka na Androida)",
   "type": "module",
   "scripts": {
     "bundle": "esbuild src/plugins.js --bundle --format=iife --outfile=www/vendor/plugins.js --minify",
-    "test": "node test/logic.test.mjs",
+    "test": "node test/logic.test.mjs && node test/gory.test.mjs",
     "serve": "cd www && python3 -m http.server 8124"
   },
   "dependencies": {
