@@ -251,6 +251,8 @@ machine.Pin, machine.I2C, machine.SoftI2C = Pin, I2C, I2C
 machine.RTC, machine.deepsleep, machine.reset, machine.WDT = RTC, deepsleep, reset, WDT
 machine.PWRON_RESET, machine.DEEPSLEEP_RESET = 1, 4
 machine.reset_cause = lambda: _reset[0]
+machine.wake_reason = lambda: 4 if _reset[0] == 4 else 0
+machine.TIMER_WAKE = 4
 sys.modules["machine"] = machine
 
 PHONE = []          # co dostał telefon (złożone linie)
@@ -502,7 +504,7 @@ else:
     advance(20)
     how4, l4 = boot("pobudka, apka: wake", [(0.8, connect(185)), (1.0, answer_sleeping("wake")), (1.2, answer_hello()),
                                              (10.0, disconnect)])
-    why4 = json.loads(RTC.mem or b"{}").get("why")
+    why4 = json.load(open("sleep.json")).get("why") if os.path.exists("sleep.json") else None
     # 5. RESET przyciskiem po zaśnięciu: zwykły start mimo zapisanego snu
     _reset[0] = 1; advance(20)
     how5, l5 = boot("RESET", [(3.0, connect(185)), (3.3, answer_hello())])
@@ -513,7 +515,7 @@ else:
           and how2 == "sen 20 s" and LOG[1][2] < 3.5
           and how3 == "sen 20 s" and any('"sleeping"' in l for l in l3) and LOG[2][2] < 4
           and how4 == "sen 20 s" and any('"hello"' in l for l in l4) and why4 == "auto" and 38 < LOG[3][2] < 45
-          and how5 in ("koniec", "koniec symulacji") and any('"hello"' in l for l in l5) and RTC.mem == b"")
+          and how5 in ("koniec", "koniec symulacji") and any('"hello"' in l for l in l5) and not os.path.exists("sleep.json"))
     print("SEN:", "OK" if ok else "BŁĄD")
     open("console.txt", "w").write(out.getvalue())
     sys.exit(0 if ok else 1)

@@ -33,7 +33,7 @@ from lsm6ds3 import LSM6DS3, ODR, ACC_SCALE, GYRO_SCALE
 from tracker import Tracker
 from detect import Detector
 
-VERSION = "0.5"
+VERSION = "0.5.1"
 AUTO_MIN = getattr(C, "AUTO_SLEEP_MIN", 30)   # config.py nie przychodzi z apki, więc nowe ustawienia mają domyślne
 DATA = "data"
 EVENTS = DATA + "/events.jsonl"
@@ -309,7 +309,7 @@ class Snow:
 
     def hello(self):
         self.publish({"t": "hello", "v": VERSION, "boot": self.boot, "ms": time.ticks_ms(),
-                      "seq": self.seq, "imu": self.imu.chip, "fw": self.fw})
+                      "seq": self.seq, "imu": self.imu.chip, "fw": self.fw, "start": Z.START})
 
     # ---------- surowe dane ----------
     def raw_start(self, minutes):

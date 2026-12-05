@@ -157,6 +157,12 @@ async function onMessage(d) {
   switch (d.t) {
     case 'hello': {
       S.hello = d;
+      if (d.start) {
+        const RC = { 1: 'włączenie zasilania', 2: 'przycisk RESET', 3: 'watchdog', 4: 'pobudka ze snu', 5: 'restart z konsoli (Thonny)' };
+        const why = RC[d.start.rc] || 'powód ' + d.start.rc;
+        log(`Snow wstał: ${why}${d.start.sleep ? ' (był uśpiony)' : ''}`);
+        if (S.sleep === 'asleep') log('Snow obudził się bez prośby z apki: ' + why);
+      }
       if (S.sleep) { if (S.sleep === 'waking') toast('Snow obudzony'); setSleep(null); }
       bootOffsets[d.boot] = Date.now() - d.ms;
       const keep = Object.keys(bootOffsets).map(Number).sort((a, b) => b - a).slice(0, 30);

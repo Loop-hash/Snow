@@ -13,23 +13,38 @@ import machine
 import time
 import json
 
+import os
+
 BLE = None                # Bluetooth z pobudki, gdy apka powiedziała 'wake' (bierze go main.py)
+START = {}                # jak wstał: rc = machine.reset_cause(), wr = wake_reason(), sleep = czy spał (do hello)
 LISTEN_MS = 2500          # tyle nadaje po pobudce, czekając na apkę
 TALK_MS = 6000            # gdy apka się połączyła: tyle czeka na jej decyzję
-_rtc = machine.RTC()
+STATE = "sleep.json"      # stan snu w pliku: przetrwa każdy rodzaj restartu (pamięć RTC nie zawsze)
 
 
 def _state():
     try:
-        m = _rtc.memory()
-        return json.loads(m) if m else None
+        with open(STATE) as f:
+            return json.load(f)
     except Exception:
         return None
 
 
 def _set(d):
+    """Zapis tylko przy zmianie (pobudki co 20 s nie mają zużywać pamięci flash)."""
     try:
-        _rtc.memory(json.dumps(d).encode() if d else b"")
+        if not d:
+            os.remove(STATE)
+            return
+        txt = json.dumps(d)
+        try:
+            with open(STATE) as f:
+                if f.read() == txt:
+                    return
+        except OSError:
+            pass
+        with open(STATE, "w") as f:
+            f.write(txt)
     except Exception:
         pass
 
@@ -57,10 +72,19 @@ def standby():
     global BLE
     if BLE is not None:                                    # boot.py już to zrobił
         return BLE
-    st = _state()
-    if not st or st.get("m") != "sleep":
+    if START:                                              # standby() już było przy tym starcie
         return None
-    if machine.reset_cause() != machine.DEEPSLEEP_RESET:   # RESET, USB, nowy kod: zwykły start
+    st = _state()
+    rc = machine.reset_cause()
+    try:
+        wr = machine.wake_reason()
+    except Exception:
+        wr = None
+    START.update({"rc": rc, "wr": wr, "sleep": bool(st and st.get("m") == "sleep")})
+    if not START["sleep"]:
+        return None
+    timer = getattr(machine, "TIMER_WAKE", -99)
+    if rc != machine.DEEPSLEEP_RESET and wr != timer:      # RESET, zasilanie, Thonny: zwykły start
         _set(None)
         return None
     since = st.get("since", time.time())
