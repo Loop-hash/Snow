@@ -89,6 +89,31 @@ function updFw() {
   if (t) t.textContent = p.n ? `Wysyłam ${p.file} (${p.k}/${p.n}) · ${p.pct}%` : 'Przygotowuję…';
   if (b) b.style.width = p.pct + '%';
 }
+// montaż i kalibracja w 2 krokach (firmware 0.6+): Snow może być przyklejony w dowolnej pozycji
+S.cal = { busy: null, flat: null, nose: null };
+function calCard(on) {
+  const h = S.hello || {}, stance = h.stance || 'regular', two = 'nose' in h;
+  const nose = S.cal.nose != null ? S.cal.nose : h.nose;
+  const mark = (v) => (v === true ? ' ✓' : v === false ? ' ✗' : '');
+  const busy = (k) => S.cal.busy === k;
+  const dis = !on || S.cal.busy ? 'disabled' : '';
+  if (!two) {
+    return `<section class="card set"><span class="h">Kalibracja</span>
+      <p class="dim">Połóż deskę płasko, dotknij i nie ruszaj jej przez 5 s. Rób to po przyklejeniu Snowa albo po zmianie miejsca.</p>
+      <div class="btns"><button class="btn" data-act="cal" data-step="flat" ${dis}>Kalibruj (deska płasko)</button></div>
+      ${on ? '<p class="dim">Nowszy firmware (0.6) pozwala przykleić Snow w dowolnej pozycji: wgraj go w karcie Firmware Snowa.</p>' : ''}</section>`;
+  }
+  return `<section class="card set"><span class="h">Montaż i kalibracja</span>
+      <p class="dim">Snow może być w dowolnej pozycji: na blacie, na wiązaniu, bokiem, nawet do góry nogami. Po przyklejeniu albo przełożeniu zrób oba kroki.</p>
+      <div class="kv"><span>Przednia noga</span><span class="seg2 mini"><button class="${stance === 'regular' ? 'on' : ''}" data-act="stance" data-v="regular" ${on ? '' : 'disabled'}>Lewa (regular)</button><button class="${stance === 'goofy' ? 'on' : ''}" data-act="stance" data-v="goofy" ${on ? '' : 'disabled'}>Prawa (goofy)</button></span></div>
+      <ol class="steps">
+        <li><b>Deska płasko</b>, nie ruszaj 5 s.${mark(S.cal.flat)}</li>
+        <li><b>Podnieś przód deski</b> (tam, gdzie przednia noga) o 20–40° i trzymaj 5 s.${mark(nose)}</li></ol>
+      <div class="btns"><button class="btn" data-act="cal" data-step="flat" ${dis}>${busy('flat') ? 'Krok 1… nie ruszaj' : 'Krok 1: płasko'}</button>
+        <button class="btn ${S.cal.flat ? 'lime' : ''}" data-act="cal" data-step="nose" ${dis}>${busy('nose') ? 'Krok 2… trzymaj' : 'Krok 2: przód w górę'}</button></div>
+      ${nose ? '<p class="dim">Snow wie, gdzie jest nos deski i która krawędź to palce.</p>' : '<p class="dim">Bez kroku 2 Snow zakłada, że jest przyklejony prosto (oś X w stronę nosa).</p>'}
+    </section>`;
+}
 function fwCard() {
   const B = S.fwBundle, h = S.hello, on = S.link === 'connected' && !S.sleep;
   if (!B) return '';
@@ -209,6 +234,16 @@ async function onMessage(d) {
       break;
     case 'sync_end':
       log(`Raporty aktualne (ostatni nr ${d.seq})`);
+      break;
+    case 'cal':
+      S.cal.busy = null; S.cal[d.step] = !!d.ok;
+      if (d.step === 'flat' && d.nose === false) S.cal.nose = null;
+      if (d.step === 'nose' && d.ok && S.hello) S.hello.nose = true;
+      if (S.view === 'settings') render();
+      break;
+    case 'stance':
+      if (S.hello) S.hello.stance = d.stance;
+      if (S.view === 'settings') render();
       break;
     case 'fw':
       if (fwWait) { if (d.err) fwWait.rej(new Error(d.err)); else if (d.ok === fwWait.ok) fwWait.res(d); }
@@ -519,11 +554,7 @@ function settingsView() {
         : on ? '<p class="dim">Uśpiony Snow prawie nie zużywa baterii. Sam też zaśnie po 30 min leżenia bez apki.</p><div class="btns"><button class="btn" data-act="snow-sleep">Uśpij</button></div>' : ''}
     </section>
     ${fwCard()}
-    <section class="card set">
-      <span class="h">Kalibracja</span>
-      <p class="dim">Połóż deskę płasko, dotknij i nie ruszaj jej przez 5 s. Rób to po przyklejeniu Snowa albo po zmianie miejsca.</p>
-      <div class="btns"><button class="btn" data-act="cmd" data-cmd="cal" ${on ? '' : 'disabled'}>Kalibruj (deska płasko)</button></div>
-    </section>
+    ${calCard(on)}
     <section class="card set">
       <span class="h">Zjazd ręcznie</span>
       <p class="dim">Normalnie Snow sam wykrywa początek i koniec zjazdu. Tutaj możesz go wymusić.</p>
@@ -618,6 +649,17 @@ async function onAct(el) {
   if (a === 'pair') return doPair();
   if (a === 'snow-sleep') return sleepSnow();
   if (a === 'fw-flash') return flashSnow();
+  if (a === 'cal') {
+    const step = el.dataset.step;
+    if (!(await link.send(step === 'nose' ? 'cal nose' : 'cal'))) return toast('Snow nie jest połączony');
+    S.cal.busy = step; render();
+    setTimeout(() => { if (S.cal.busy === step) { S.cal.busy = null; render(); } }, 12000);
+    return;
+  }
+  if (a === 'stance') {
+    if (!(await link.send('stance ' + el.dataset.v))) return toast('Snow nie jest połączony');
+    return;
+  }
   if (a === 'snow-wake') return wakeSnow();
   if (a === 'forget') {
     await link.forget();

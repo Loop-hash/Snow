@@ -38,7 +38,7 @@ Czas: `ms` to zegar Snowa (milisekundy od włączenia). Gdy apka wyśle `time <m
 Apka pamięta ostatni odebrany numer `i` i po połączeniu wysyła `sync <ten numer>`. Snow dosyła wtedy wszystko nowsze i kończy komunikatem `sync_end`.
 
 ## Komendy
-`hello`, `status`, `start`, `stop`, `cal`, `raw <min>`, `raw off`, `time <ms>`, `sync <nr>`, `files`, `del raw`, `del events`, `sleep` (albo `zzz`), `wake`, `fw ...`, `help`
+`hello`, `status`, `start`, `stop`, `cal`, `raw <min>`, `raw off`, `time <ms>`, `sync <nr>`, `files`, `del raw`, `del events`, `cal nose`, `stance regular|goofy`, `sleep` (albo `zzz`), `wake`, `fw ...`, `help`
 
 ## Sen (sleep.py)
 Głęboki sen bez włącznika. ESP32 we śnie nie słyszy Bluetootha, więc śpiący Snow budzi się na ~2,5 s
@@ -57,3 +57,10 @@ Po `commit` Snow podmienia pliki (stare do `fw_old/`) i robi restart. `hello` ma
 `null` = wgrany kablem; brak pola = firmware sprzed 0.5, bez aktualizacji z apki).
 Nowy kod startuje na próbę: boot.py liczy starty i włącza watchdog (60 s), main.py kończy próbę po 20 s pracy
 albo przy zaśnięciu. Po 3 nieudanych startach boot.py przywraca `fw_old/` i restartuje.
+
+## Montaż i kalibracja (0.6)
+Snow może być przyklejony w dowolnej pozycji. `cal` (deska płasko) zapamiętuje pion deski, `cal nose`
+(przód deski podniesiony o 20–40°) zapamiętuje kierunek nosa: rzut pionu na płaszczyznę deski.
+Odpowiedzi `{"t":"cal","step":"flat|nose","ok":...,"deg":...}`. `stance regular|goofy` mówi, która noga
+jest z przodu, czyli która strona przechyłu to palce (`{"t":"stance",...}`). Wszystko w snow_cal.json;
+`NOSE_AXIS` i `EDGE_SIGN` z config.py działają tylko zapasowo (bez kroku 2). `hello` i `status` mają `stance` i `nose`.

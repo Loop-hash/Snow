@@ -4,7 +4,8 @@ Scenariusz: dzień na stoku - zjazd z carvingiem i skokiem 180, postój, orczyk,
 zjazd ześlizgami zakończony wywrotką.
 Scenariusz S: sen i budzenie z apki (sleep, pobudki co 20 s, zzz, wake, samouśpienie).
 Scenariusz F: firmware z apki przez Bluetooth (udane wgranie, potem zepsute i powrót do starego).
-Użycie: python run_sim.py <A|B|S|F> <katalog_wyj>"""
+Scenariusz C: Snow przyklejony krzywo i do góry nogami; kalibracja 2-krokowa ma znaleźć nos i palce.
+Użycie: python run_sim.py <A|B|S|F|C> <katalog_wyj>"""
 import sys, os, io, math, random, struct, types, time, traceback, shutil, json
 
 SCEN = sys.argv[1]
@@ -20,6 +21,7 @@ CFG = dict(
     B=dict(rollback=False, swap=True, odr=104.6),
     S=dict(rollback=True, swap=False, odr=104.0),
     F=dict(rollback=True, swap=False, odr=104.0),
+    C=dict(rollback=True, swap=False, odr=104.0),
 )[SCEN]
 END = 226.0 if SCEN in "AB" else 1000.0
 
@@ -65,6 +67,15 @@ def motion(t):
     """(phi [°], phi' [°/s], obrót wokół pionu [°/s], siła właściwa [g] lub None, szum akcel [g], szum żyro)"""
     if SCEN in "SF":
         return 0, 0, 0, None, 0.003, 0.15                  # leży na biurku
+    if SCEN == "C":
+        if 14 <= t < 22:                                   # przód deski podniesiony o 30° (krok 2/2)
+            th = math.radians(30)
+            return 0, 0, 0, (math.sin(th), 0.0, math.cos(th)), 0.003, 0.15
+        if 28 <= t < 40:                                   # deska na palcach, 30° (regular)
+            return 30, 0, 0, None, 0.003, 0.15
+        if 46 <= t < 58:                                   # na piętach, 25°
+            return -25, 0, 0, None, 0.003, 0.15
+        return 0, 0, 0, None, 0.003, 0.15
     if 15 <= t < 35:                                   # zjazd 1: carving 40°
         phi, dphi, yaw = carve(t, 15, 40, 0.35, 40)
         return phi, dphi, yaw, (0.0, 0.0, 1 / math.cos(math.radians(phi))), 0.15, 2.0
@@ -91,6 +102,13 @@ def motion(t):
     return 0, 0, 0, None, 0.003, 0.15                  # stoi płasko
 
 
+def MOUNT(v):
+    """Osie deski -> osie czujnika: obrót o 120° wokół pionu deski, potem do góry nogami (wokół X)."""
+    c, s_ = math.cos(math.radians(120)), math.sin(math.radians(120))
+    x, y, z = c * v[0] - s_ * v[1], s_ * v[0] + c * v[1], v[2]
+    return [x, -y, -z]
+
+
 def sample(t):
     phi, dphi, dyaw, f, an, gn = motion(t)
     p = math.radians(phi)
@@ -99,6 +117,8 @@ def sample(t):
     acc = [f[i] + random.gauss(0, an) for i in range(3)]
     gyr = [dphi + BIAS[0], dyaw * math.sin(p) + BIAS[1], dyaw * math.cos(p) + BIAS[2]]
     gyr = [g + random.gauss(0, gn) for g in gyr]
+    if SCEN == "C":     # Snow na wiązaniu: obrócony o 120° wokół pionu i do góry nogami
+        acc, gyr = [MOUNT(v) for v in (acc, gyr)]
     clip = lambda x: max(-32768, min(32767, int(round(x))))
     g = [clip(x / 0.070) for x in gyr]
     a = [clip(x / 0.000488) for x in acc]
@@ -332,7 +352,7 @@ def write(txt):
     return f
 
 
-if SCEN != "S":
+if SCEN in "AB":
     events += [(8.0, connect(185)), (8.5, write("time 1764590000000")), (9.0, write("raw 3")),
                (50.0, write("status")),
                (60.0, disconnect),                              # telefon traci zasięg
@@ -359,6 +379,30 @@ if SCEN in "AB":
         import main  # noqa (uruchamia run())
     finally:
         sys.stdout = real_stdout
+elif SCEN == "C":
+    events += [(3.0, connect(185)), (3.5, write("time 1764590000000")), (4.0, write("cal")),
+               (15.0, write("cal nose")), (60.0, write("stance goofy")), (61.0, write("status"))]
+    END = 62.0
+    try:
+        import main  # noqa
+    finally:
+        sys.stdout = real_stdout
+    L = [(t, json.loads(l)) for t, l in PHONE]
+    cal = [d for _, d in L if d.get("t") == "cal"]
+    e = lambda a, b: [d["e"] for t, d in L if d.get("t") == "live" and a <= t <= b]
+    toe, heel, flat = e(36, 40), e(54, 58), e(24, 27)
+    st = [d for _, d in L if d.get("t") == "status"]
+    with open("phone.txt", "w") as f:
+        for t, l in PHONE:
+            f.write("%7.2f  %s\n" % (t, l))
+    open("console.txt", "w").write(out.getvalue())
+    print("kalibracja:", cal)
+    print("płasko:", flat, "| palce:", toe, "| pięty:", heel, "| po goofy:", st and (st[-1]["stance"], st[-1]["nose"]))
+    ok = (len(cal) == 2 and cal[0]["ok"] and cal[1]["ok"] and abs(cal[1]["deg"] - 30) <= 2
+          and toe and all(27 <= v <= 31 for v in toe) and heel and all(-27 <= v <= -22 for v in heel)
+          and flat and all(abs(v) <= 2 for v in flat) and st and st[-1]["stance"] == "goofy")
+    print("KALIBRACJA:", "OK" if ok else "BŁĄD")
+    sys.exit(0 if ok else 1)
 elif SCEN == "F":
     import zlib, base64, glob, importlib
     sys.dont_write_bytecode = True

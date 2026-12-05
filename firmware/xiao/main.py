@@ -6,7 +6,10 @@
 # Komendy z telefonu (tekst):
 #   status          - stan urządzenia
 #   start / stop    - ręczny początek / koniec zjazdu (normalnie wykrywa się sam)
-#   cal             - kalibracja: deska płasko, nie ruszać 5 s
+#   cal             - kalibracja 1/2: deska płasko, nie ruszać 5 s
+#   cal nose        - kalibracja 2/2: podnieś przód deski (przednia noga) o 20-40° i trzymaj 5 s
+#                     (dzięki temu Snow może być przyklejony w dowolnej pozycji, nawet do góry nogami)
+#   stance regular / stance goofy - która noga z przodu (decyduje, która krawędź to palce)
 #   raw 30          - nagrywaj surowe dane z czujnika przez 30 min (do testów), "raw off" = stop
 #   time 1764600000000 - aktualny czas z telefonu (ms od 1970), apka wysyła sama
 #   sync 0          - wyślij zapisane raporty o numerze większym niż 0
@@ -33,7 +36,7 @@ from lsm6ds3 import LSM6DS3, ODR, ACC_SCALE, GYRO_SCALE
 from tracker import Tracker
 from detect import Detector
 
-VERSION = "0.5.1"
+VERSION = "0.6"
 AUTO_MIN = getattr(C, "AUTO_SLEEP_MIN", 30)   # config.py nie przychodzi z apki, więc nowe ustawienia mają domyślne
 DATA = "data"
 EVENTS = DATA + "/events.jsonl"
@@ -74,7 +77,8 @@ class Snow:
     # ---------- start ----------
     def start(self):
         print("Snow", VERSION)
-        self.sign = 1 if C.EDGE_SIGN >= 0 else -1
+        self.stance = "regular"
+        self.nose = None                 # kierunek nosa deski w osiach czujnika (z kalibracji 2/2)
         self.adc = None
         if C.BAT_PIN is not None:
             from machine import ADC
@@ -132,6 +136,7 @@ class Snow:
         self.swapped = False
         self.up = [0.0, 0.0, 1.0]        # "góra deski" w osiach czujnika (kalibracja)
         self.load_cal()
+        self.update_sign()
         self.make_frame()
         self.ef = 0.0
         self.toff = None                 # różnica: czas telefonu - zegar Snow
@@ -168,20 +173,28 @@ class Snow:
                 d = json.load(f)
             self.up = [float(x) for x in d["up"]]
             self.tr.bias = [float(x) for x in d["bias"]]
+            self.nose = [float(x) for x in d["nose"]] if d.get("nose") else None
+            self.stance = d.get("stance", "regular")
         except Exception:
             pass
+
+    def update_sign(self):
+        """Która strona przechyłu to palce: regular (lewa noga z przodu) +1, goofy -1;
+        EDGE_SIGN z config.py może to jeszcze odwrócić (zapasowo)."""
+        base = 1 if C.EDGE_SIGN >= 0 else -1
+        self.sign = base * (-1 if self.stance == "goofy" else 1)
 
     def save_cal(self):
         try:
             with open(CAL_FILE, "w") as f:
-                json.dump({"up": self.up, "bias": self.tr.bias}, f)
+                json.dump({"up": self.up, "bias": self.tr.bias, "nose": self.nose, "stance": self.stance}, f)
         except Exception as e:
             print("Nie zapisałem kalibracji:", e)
 
     # ---------- kalibracja ----------
     def make_frame(self):
         z = vunit(self.up)
-        n = [float(v) for v in C.NOSE_AXIS]
+        n = self.nose or [float(v) for v in C.NOSE_AXIS]
         d = n[0] * z[0] + n[1] * z[1] + n[2] * z[2]
         x = [n[i] - d * z[i] for i in range(3)]
         if vnorm(x) < 0.3:
@@ -248,24 +261,64 @@ class Snow:
             self.tr.al = list(a)
 
     def calibrate_flat(self):
+        """Krok 1/2: deska płasko. Zwraca True, gdy się udało."""
         if self.det.run is not None or self.raw_f:
             self.say("Nie kalibruję w trakcie zjazdu ani nagrywania raw")
-            return
-        self.say("Kalibracja: deska płasko, nie ruszaj 5 s...")
+            return False
+        self.say("Kalibracja 1/2: deska płasko, nie ruszaj 5 s...")
         time.sleep_ms(2000)
         r = self.collect(3000)
         if r and r[2]:
             g, a, _ = r
-            self.up = vunit(a)
+            new_up = vunit(a)
+            o = self.up
+            if self.nose and (o[0] * new_up[0] + o[1] * new_up[1] + o[2] * new_up[2]) < 0.94:
+                self.nose = None          # Snow przyklejony inaczej niż przy poprzedniej kalibracji (>20°)
+            self.up = new_up
             self.tr.bias = g
             self.make_frame()
-            self.tr.u = vunit(a)
+            self.tr.u = list(new_up)
             self.tr.al = list(a)
             self.ef = 0.0
             self.save_cal()
-            self.say("Kalibracja OK")
-        else:
+            self.say("Kalibracja 1/2 OK" + ("" if self.nose else ". Teraz krok 2: podnieś przód deski"))
+            return True
+        self.say("Kalibracja nieudana - coś się ruszało, spróbuj jeszcze raz")
+        return False
+
+    def calibrate_nose(self):
+        """Krok 2/2: przód deski podniesiony. Pion przechyla się wtedy w stronę nosa,
+        więc rzut pionu na płaszczyznę deski pokazuje, gdzie jest nos - niezależnie od tego,
+        jak Snow jest przyklejony."""
+        if self.det.run is not None or self.raw_f:
+            self.say("Nie kalibruję w trakcie zjazdu ani nagrywania raw")
+            return
+        self.say("Kalibracja 2/2: podnieś przód deski (przednia noga) i trzymaj 5 s...")
+        time.sleep_ms(2000)
+        r = self.collect(3000)
+        if not (r and r[2]):
             self.say("Kalibracja nieudana - coś się ruszało, spróbuj jeszcze raz")
+            self.publish({"t": "cal", "step": "nose", "ok": False})
+            return
+        u2 = vunit(r[1])
+        z = vunit(self.up)
+        d = u2[0] * z[0] + u2[1] * z[1] + u2[2] * z[2]
+        p = [u2[i] - d * z[i] for i in range(3)]
+        ang = math.atan2(vnorm(p), d) * R2D
+        if ang < 12:
+            self.say("Za mało podniesiony przód (%d°). Podnieś o 20-40° i spróbuj jeszcze raz" % ang)
+            self.publish({"t": "cal", "step": "nose", "ok": False})
+            return
+        if ang > 70:
+            self.say("Deska prawie pionowo (%d°). Podnieś przód o 20-40°" % ang)
+            self.publish({"t": "cal", "step": "nose", "ok": False})
+            return
+        self.nose = vunit(p)
+        self.make_frame()
+        self.ef = 0.0
+        self.save_cal()
+        self.say("Kalibracja gotowa: przód podniesiony o %d°. Snow wie, gdzie jest nos deski" % ang)
+        self.publish({"t": "cal", "step": "nose", "ok": True, "deg": int(ang)})
 
     # ---------- wysyłanie ----------
     def say(self, txt):
@@ -309,7 +362,8 @@ class Snow:
 
     def hello(self):
         self.publish({"t": "hello", "v": VERSION, "boot": self.boot, "ms": time.ticks_ms(),
-                      "seq": self.seq, "imu": self.imu.chip, "fw": self.fw, "start": Z.START})
+                      "seq": self.seq, "imu": self.imu.chip, "fw": self.fw, "start": Z.START,
+                      "stance": self.stance, "nose": self.nose is not None})
 
     # ---------- surowe dane ----------
     def raw_start(self, minutes):
@@ -331,7 +385,7 @@ class Snow:
         self.raw_name = "raw_%03d" % (mx + 1)
         f = open("%s/%s.bin" % (DATA, self.raw_name), "wb")
         flags = (1 if self.swapped else 0) | (2 if self.sign < 0 else 0)
-        n = [float(v) for v in C.NOSE_AXIS]
+        n = [float(v) for v in (self.nose or C.NOSE_AXIS)]
         b = [x * GYRO_SCALE for x in self.tr.bias]
         f.write(struct.pack(HDR_FMT, b"SNOW", 1, flags, ODR, ACC_SCALE, GYRO_SCALE,
                             self.up[0], self.up[1], self.up[2], n[0], n[1], n[2],
@@ -386,12 +440,24 @@ class Snow:
             d = {"t": "status", "v": VERSION, "boot": self.boot, "seq": self.seq, "s": self.det.act,
                  "run": self.det.run["n"] if self.det.run else 0, "runs": self.det.runs,
                  "free_min": self.free_min, "raw": self.raw_name if self.raw_f else "",
-                 "imu": self.imu.chip, "overruns": self.imu.overruns, "synced": self.toff is not None}
+                 "imu": self.imu.chip, "overruns": self.imu.overruns, "synced": self.toff is not None,
+                 "stance": self.stance, "nose": self.nose is not None}
             if self.bat is not None:
                 d["bat"] = self.bat
             self.publish(d)
         elif cmd == "cal":
-            self.calibrate_flat()
+            if arg == "nose":
+                self.calibrate_nose()
+            else:
+                ok = self.calibrate_flat()
+                self.publish({"t": "cal", "step": "flat", "ok": ok, "nose": self.nose is not None})
+        elif cmd == "stance":
+            if arg in ("regular", "goofy"):
+                self.stance = arg
+                self.update_sign()
+                self.save_cal()
+                self.say("Ustawione: %s (%s noga z przodu)" % (arg, "lewa" if arg == "regular" else "prawa"))
+            self.publish({"t": "stance", "stance": self.stance})
         elif cmd == "raw":
             if arg in ("off", "stop", "0"):
                 if self.raw_f:
