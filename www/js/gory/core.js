@@ -6,7 +6,7 @@
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   // ile(5, ['wyciąg', 'wyciągi', 'wyciągów']) -> '5 wyciągów'
   const ile = (n, f) => { const a = Math.abs(n), d = a % 10, s = a % 100; return `${n.toLocaleString('pl-PL')} ${a === 1 ? f[0] : d >= 2 && d <= 4 && (s < 12 || s > 14) ? f[1] : f[2]}`; };
-  const W = { lift: ['wyciąg', 'wyciągi', 'wyciągów'], piste: ['trasa', 'trasy', 'tras'], building: ['budynek', 'budynki', 'budynków'], tree: ['drzewo', 'drzewa', 'drzew'], obj: ['obiekt', 'obiekty', 'obiektów'] };
+  const W = { lift: ['wyciąg', 'wyciągi', 'wyciągów'], piste: ['trasa', 'trasy', 'tras'], building: ['budynek', 'budynki', 'budynków'], tree: ['drzewo', 'drzewa', 'drzew'], obj: ['obiekt', 'obiekty', 'obiektów'], road: ['droga', 'drogi', 'dróg'] };
   const slug = (s) => (String(s).toLowerCase().replace(/ł/g, 'l').normalize('NFD').replace(/[̀-ͯ]/g, '')
     .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'gora').slice(0, 60);
   const uid = () => 'o' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -163,55 +163,206 @@
     const c = [[-margin, -margin], [t.w + margin, -margin], [-margin, t.h + margin], [t.w + margin, t.h + margin]].map(([x, y]) => GEO.inv(t.x0 + x, t.y0 + y));
     return { s: Math.min(...c.map((v) => v[1])), n: Math.max(...c.map((v) => v[1])), w: Math.min(...c.map((v) => v[0])), e: Math.max(...c.map((v) => v[0])) };
   }
+  const ROAD = { glowna: { nazwa: 'Główna', w: 7 }, lokalna: { nazwa: 'Lokalna', w: 5 }, dojazd: { nazwa: 'Dojazdowa', w: 3.5 }, polna: { nazwa: 'Polna / leśna', w: 3 } };
+  const HW = { motorway: 'glowna', trunk: 'glowna', primary: 'glowna', secondary: 'glowna', tertiary: 'glowna', unclassified: 'lokalna', residential: 'lokalna', living_street: 'lokalna', road: 'lokalna', service: 'dojazd', track: 'polna' };
+  const roadKind = (hw) => HW[String(hw || '').replace(/_link$/, '')] || null;
+  // t: góra albo dowolny prostokąt { x0, y0, w, h } w PUWG 1992
   function overpassQuery(t) {
     const b = bboxWGS(t, 50), bb = `${b.s.toFixed(5)},${b.w.toFixed(5)},${b.n.toFixed(5)},${b.e.toFixed(5)}`;
-    return `[out:json][timeout:60];\n(\n  way["aerialway"](${bb});\n  way["piste:type"="downhill"](${bb});\n  way["building"](${bb});\n);\nout geom;`;
+    return `[out:json][timeout:90];\n(\n  way["aerialway"](${bb});\n  way["piste:type"="downhill"](${bb});\n  way["building"](${bb});\n  way["highway"~"^(${Object.keys(HW).join('|')})(_link)?$"](${bb});\n  node["place"~"^(town|village|hamlet|suburb|neighbourhood|locality)$"](${bb});\n  node["natural"="peak"](${bb});\n);\nout geom;`;
   }
+  // prostokąt podglądu z overview() w postaci, jaką rozumie overpassQuery
+  const ovArea = (ov) => ({ x0: ov.minX, y0: ov.maxY - ov.ch * ov.f, w: ov.cw * ov.f, h: ov.ch * ov.f });
+  const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
   async function fetchOSM(t) {
-    const r = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: 'data=' + encodeURIComponent(overpassQuery(t)), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
-    if (!r.ok) throw new Error('OpenStreetMap nie odpowiada (' + r.status + ')');
-    return r.json();
+    let last = null;
+    for (const url of OVERPASS) {
+      try {
+        const r = await fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(overpassQuery(t)), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+        if (r.ok) return await r.json();
+        last = new Error('OpenStreetMap nie odpowiada (' + r.status + ')');
+      } catch (e) { last = new Error('brak połączenia z OpenStreetMap'); }
+    }
+    throw last;
   }
-  // przyjmuje odpowiedź Overpass (elements) albo GeoJSON (features); zwraca nowe obiekty
-  function osmToObjects(data, t, existing) {
-    const feats = [];
+  // dane z Overpass albo GeoJSON z overpass-turbo -> linie i punkty w PUWG 1992 (metry, bezwzględnie)
+  function projOSM(data) {
+    if (data && data._proj) return data._proj;
+    const lines = [], points = [], P = (c) => GEO.fwd(c[0], c[1]);
+    const closedOf = (l) => l.length > 3 && l[0][0] === l[l.length - 1][0] && l[0][1] === l[l.length - 1][1];
     if (data && Array.isArray(data.elements)) {
-      for (const el of data.elements) if (el.type === 'way' && el.geometry) feats.push({ tags: el.tags || {}, line: el.geometry.map((g) => [g.lon, g.lat]) });
+      for (const el of data.elements) {
+        if (el.type === 'way' && el.geometry) { const ll = el.geometry.map((g) => [g.lon, g.lat]); lines.push({ tags: el.tags || {}, xy: ll.map(P), closed: closedOf(ll) }); }
+        else if (el.type === 'node' && el.tags && el.lat != null) points.push({ tags: el.tags, xy: P([el.lon, el.lat]) });
+      }
     } else if (data && Array.isArray(data.features)) {
       for (const f of data.features) {
-        const g = f.geometry; if (!g) continue;
-        const line = g.type === 'LineString' ? g.coordinates : g.type === 'Polygon' ? g.coordinates[0] : g.type === 'MultiPolygon' ? g.coordinates[0][0] : null;
-        if (line) feats.push({ tags: f.properties || {}, line, poly: g.type !== 'LineString' });
+        const g = f.geometry, tags = f.properties || {}; if (!g) continue;
+        if (g.type === 'Point') { points.push({ tags, xy: P(g.coordinates) }); continue; }
+        const ll = g.type === 'LineString' ? g.coordinates : g.type === 'Polygon' ? g.coordinates[0] : g.type === 'MultiPolygon' ? g.coordinates[0][0] : null;
+        if (ll) lines.push({ tags, xy: ll.map(P), closed: g.type !== 'LineString' || closedOf(ll) });
       }
     } else throw new Error('to nie są dane z OpenStreetMap');
-    const to = (c) => { const [x, y] = GEO.fwd(c[0], c[1]); return [x - t.x0, y - t.y0]; };
-    const inside = (p) => p[0] > -50 && p[1] > -50 && p[0] < t.w + 50 && p[1] < t.h + 50;
+    const out = { lines, points };
+    try { Object.defineProperty(data, '_proj', { value: out, enumerable: false }); } catch (e) { /* zamrożone */ }
+    return out;
+  }
+  // przycięcie łamanej do prostokąta [0,w]×[0,h] (Liang–Barsky); zwraca kawałki, które są w środku
+  function clipSeg(a, b, w, h) {
+    let t0 = 0, t1 = 1; const dx = b[0] - a[0], dy = b[1] - a[1], P = [-dx, dx, -dy, dy], Q = [a[0], w - a[0], a[1], h - a[1]];
+    for (let k = 0; k < 4; k++) {
+      if (P[k] === 0) { if (Q[k] < 0) return null; continue; }
+      const r = Q[k] / P[k];
+      if (P[k] < 0) { if (r > t1) return null; if (r > t0) t0 = r; } else { if (r < t0) return null; if (r < t1) t1 = r; }
+    }
+    return [[a[0] + t0 * dx, a[1] + t0 * dy], [a[0] + t1 * dx, a[1] + t1 * dy]];
+  }
+  function clipRuns(pts, w, h) {
+    const runs = []; let cur = null;
+    for (let i = 1; i < pts.length; i++) {
+      const sg = clipSeg(pts[i - 1], pts[i], w, h); if (!sg) { cur = null; continue; }
+      const e = cur && cur[cur.length - 1];
+      if (e && Math.abs(e[0] - sg[0][0]) < 1e-6 && Math.abs(e[1] - sg[0][1]) < 1e-6) cur.push(sg[1]); else { cur = [sg[0], sg[1]]; runs.push(cur); }
+    }
+    return runs;
+  }
+  const lineLen = (l) => { let L = 0; for (let i = 1; i < l.length; i++) L += Math.hypot(l[i][0] - l[i - 1][0], l[i][1] - l[i - 1][1]); return L; };
+  // sklej kawałki dróg, które w OSM są pocięte na odcinki (koniec jednego = początek drugiego)
+  function joinLines(list) {
+    const L = list.map((l) => l.slice()), eq = (a, b) => Math.abs(a[0] - b[0]) < 0.5 && Math.abs(a[1] - b[1]) < 0.5;
+    if (L.length > 600) return L;
+    for (let changed = true; changed;) {
+      changed = false;
+      outer: for (let i = 0; i < L.length; i++) for (let j = 0; j < L.length; j++) {
+        if (i === j) continue; const a = L[i], b = L[j], ae = a[a.length - 1];
+        let m = null;
+        if (eq(ae, b[0])) m = a.concat(b.slice(1)); else if (eq(ae, b[b.length - 1])) m = a.concat(b.slice(0, -1).reverse());
+        else if (eq(a[0], b[b.length - 1])) m = b.concat(a.slice(1)); else if (eq(a[0], b[0])) m = b.slice().reverse().concat(a.slice(1));
+        if (m) { L[i] = m; L.splice(j, 1); changed = true; break outer; }
+      }
+    }
+    return L;
+  }
+  function osmToObjects(data, t, existing) {
+    const D = projOSM(data), to = (p) => [p[0] - t.x0, p[1] - t.y0], r1 = (p) => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10];
+    const inside = (p) => p[0] > -50 && p[1] > -50 && p[0] < t.w + 50 && p[1] < t.h + 50, strict = (p) => p[0] >= 0 && p[1] >= 0 && p[0] <= t.w && p[1] <= t.h;
     const LK = { chair_lift: 'krzeselko', drag_lift: 'orczyk', 't-bar': 'orczyk', 'j-bar': 'orczyk', platter: 'orczyk', rope_tow: 'orczyk', gondola: 'gondola', cable_car: 'gondola', mixed_lift: 'gondola' };
     const DF = { novice: 'zielona', easy: 'niebieska', intermediate: 'czerwona', advanced: 'czarna', expert: 'czarna', freeride: 'czarna' };
     const cnt = (k) => (existing || []).filter((o) => o.t === k).length + out.filter((o) => o.t === k).length + 1;
-    const out = []; let nl = 0, np = 0, nb = 0;
-    for (const f of feats) {
-      const tg = f.tags, name = tg.name || tg['piste:name'] || '';
-      const closed = f.line.length > 3 && f.line[0][0] === f.line[f.line.length - 1][0] && f.line[0][1] === f.line[f.line.length - 1][1];
+    const out = [], roads = {}; let nl = 0, np = 0, nb = 0, nr = 0;
+    for (const f of D.lines) {
+      const tg = f.tags, name = tg.name || tg['piste:name'] || '', closed = f.closed, line = f.xy.map(to);
       if (tg.aerialway && LK[tg.aerialway] && !closed) {
-        let a = to(f.line[0]), b = to(f.line[f.line.length - 1]); if (!inside(a) && !inside(b)) continue;
+        let a = line[0], b = line[line.length - 1]; if (!inside(a) && !inside(b)) continue;
         if (hAt(t, a[0], a[1]) > hAt(t, b[0], b[1])) [a, b] = [b, a];
         const k = LK[tg.aerialway], K = LIFT[k];
-        out.push({ id: uid(), t: 'lift', kind: k, name: name || K.nazwa + ' ' + cnt('lift'), a, b, sp: K.sp, h: K.h, cabs: true, src: 'osm' }); nl++;
-      } else if (tg['piste:type'] === 'downhill' && !closed && !f.poly) {
-        const pts = f.line.map(to).filter(inside); if (pts.length < 2) continue;
+        out.push({ id: uid(), t: 'lift', kind: k, name: name || K.nazwa + ' ' + cnt('lift'), a: r1(a), b: r1(b), sp: K.sp, h: K.h, cabs: true, src: 'osm' }); nl++;
+      } else if (tg['piste:type'] === 'downhill' && !closed) {
+        const pts = line.filter(inside); if (pts.length < 2) continue;
         if (hAt(t, pts[0][0], pts[0][1]) < hAt(t, pts[pts.length - 1][0], pts[pts.length - 1][1])) pts.reverse();
-        out.push({ id: uid(), t: 'piste', name: name || 'Trasa ' + cnt('piste'), diff: DF[tg['piste:difficulty']] || 'niebieska', w: 30, pts, src: 'osm' }); np++;
-      } else if (tg.building && (closed || f.poly)) {
-        const ring = f.line.map(to), c = ring.reduce((s, p) => [s[0] + p[0] / ring.length, s[1] + p[1] / ring.length], [0, 0]); if (!inside(c)) continue;
+        out.push({ id: uid(), t: 'piste', name: name || 'Trasa ' + cnt('piste'), diff: DF[tg['piste:difficulty']] || 'niebieska', w: 30, pts: pts.map(r1), src: 'osm' }); np++;
+      } else if (tg.building && closed) {
+        const ring = line, c = ring.reduce((s, p) => [s[0] + p[0] / ring.length, s[1] + p[1] / ring.length], [0, 0]); if (!strict(c)) continue;
         let best = 0, ang = 0;
         for (let i = 1; i < ring.length; i++) { const L = Math.hypot(ring[i][0] - ring[i - 1][0], ring[i][1] - ring[i - 1][1]); if (L > best) { best = L; ang = Math.atan2(ring[i][1] - ring[i - 1][1], ring[i][0] - ring[i - 1][0]); } }
         const ca = Math.cos(ang), sa = Math.sin(ang), us = ring.map((p) => (p[0] - c[0]) * ca + (p[1] - c[1]) * sa), vs = ring.map((p) => -(p[0] - c[0]) * sa + (p[1] - c[1]) * ca);
         const w = Math.max(3, Math.max(...us) - Math.min(...us)), d = Math.max(3, Math.max(...vs) - Math.min(...vs)), lv = +tg['building:levels'] || 0, h = +tg.height || (lv ? lv * 3 : (w * d > 300 ? 7 : 4.5));
-        out.push({ id: uid(), t: 'building', preset: 'osm', name, p: c, rot: Math.round((ang * 180 / Math.PI + 360) % 360), w: +w.toFixed(1), d: +d.toFixed(1), h, roof: w * d > 400 ? 'plaski' : 'dwuspadowy', wall: 'bialy', roofc: 'grafit', src: 'osm' }); nb++;
+        out.push({ id: uid(), t: 'building', preset: 'osm', name, p: r1(c), rot: Math.round((ang * 180 / Math.PI + 360) % 360), w: +w.toFixed(1), d: +d.toFixed(1), h, roof: w * d > 400 ? 'plaski' : 'dwuspadowy', wall: 'bialy', roofc: 'grafit', src: 'osm' }); nb++;
+      } else if (roadKind(tg.highway) && !(tg.area === 'yes')) {
+        const k = roadKind(tg.highway), key = k + '|' + (tg.name || tg.ref || '');
+        (roads[key] = roads[key] || { kind: k, name: tg.name || tg.ref || '', lines: [] }).lines.push(line);
       }
     }
-    return { objects: out, text: `Z OpenStreetMap: ${ile(nl, W.lift)}, ${ile(np, W.piste)}, ${ile(nb, W.building)}.` };
+    for (const r of Object.values(roads)) {
+      for (const l of joinLines(r.lines)) for (const run of clipRuns(l, t.w, t.h)) {
+        if (lineLen(run) < 12) continue;
+        out.push({ id: uid(), t: 'road', kind: r.kind, name: r.name, w: ROAD[r.kind].w, pts: run.map(r1), src: 'osm' }); nr++;
+      }
+    }
+    for (const pt of D.points) {
+      const tg = pt.tags, p = to(pt.xy); if (!tg.name || !strict(p)) continue;
+      const peak = tg.natural === 'peak', ele = parseFloat(String(tg.ele || '').replace(',', '.'));
+      out.push({ id: uid(), t: 'label', p: r1(p), text: peak ? `▲ ${tg.name}${ele ? ' ' + Math.round(ele) + ' m' : ''}` : tg.name, src: 'osm', osm: peak ? 'peak' : 'place' });
+    }
+    return { objects: out, text: `Z OpenStreetMap: ${ile(nl, W.lift)}, ${ile(np, W.piste)}, ${ile(nb, W.building)}, ${ile(nr, W.road)}.` };
+  }
+  // to, czego jeszcze nie ma na stoku (OSM pobrane drugi raz się nie zdubluje)
+  function freshOSM(existing, objs) {
+    const near = (p, q, d) => p && q && Math.hypot(p[0] - q[0], p[1] - q[1]) < d;
+    const same = (o, n) => near(o.a, n.a, 12) || near(o.p, n.p, 4) || (o.pts && n.pts && near(o.pts[0], n.pts[0], 12) && near(o.pts[o.pts.length - 1], n.pts[n.pts.length - 1], 12));
+    return objs.filter((n) => !(existing || []).some((o) => o.t === n.t && same(o, n)));
+  }
+  // mapa OSM na podglądzie wyboru obszaru (drogi, wyciągi, trasy, budynki, nazwy miejsc)
+  function drawOSM(g, data, ov) {
+    const D = projOSM(data), X = (x) => (x - ov.minX) / ov.f, Y = (y) => (ov.maxY - y) / ov.f, sc = Math.max(1, ov.cw / 480);
+    const path = (xy) => { g.beginPath(); xy.forEach((p, i) => (i ? g.lineTo(X(p[0]), Y(p[1])) : g.moveTo(X(p[0]), Y(p[1])))); };
+    const stroke = (xy, c, w, dash) => { path(xy); g.setLineDash(dash ? dash.map((v) => v * sc) : []); g.strokeStyle = c; g.lineWidth = w * sc; g.stroke(); };
+    g.save(); g.lineCap = 'round'; g.lineJoin = 'round';
+    const rd = { polna: [], dojazd: [], lokalna: [], glowna: [] };
+    for (const l of D.lines) { const k = !l.tags.building && !l.tags.aerialway && roadKind(l.tags.highway); if (k) rd[k].push(l.xy); }
+    g.fillStyle = 'rgba(50,38,30,.85)';
+    for (const l of D.lines) if (l.tags.building && l.closed) { path(l.xy); g.fill(); }
+    for (const xy of rd.polna) stroke(xy, 'rgba(120,86,40,.95)', 1.3, [3, 2.5]);
+    for (const k of ['dojazd', 'lokalna', 'glowna']) for (const xy of rd[k]) stroke(xy, 'rgba(25,25,28,.9)', { dojazd: 2.6, lokalna: 3.8, glowna: 5.2 }[k]);
+    for (const k of ['dojazd', 'lokalna', 'glowna']) for (const xy of rd[k]) stroke(xy, k === 'glowna' ? '#f6c445' : '#ffffff', { dojazd: 1.2, lokalna: 2.2, glowna: 3.4 }[k]);
+    const DC = { novice: '#2fa66a', easy: '#3b82f6', intermediate: '#e5484d', advanced: '#1c1d21', expert: '#1c1d21' };
+    for (const l of D.lines) if (l.tags['piste:type'] === 'downhill' && !l.closed) stroke(l.xy, DC[l.tags['piste:difficulty']] || '#3b82f6', 3, [5, 3]);
+    for (const l of D.lines) if (l.tags.aerialway && !l.closed && l.tags.aerialway !== 'station') {
+      stroke([l.xy[0], l.xy[l.xy.length - 1]], '#d81e3c', 2.4);
+      g.fillStyle = '#d81e3c'; for (const p of [l.xy[0], l.xy[l.xy.length - 1]]) { g.beginPath(); g.arc(X(p[0]), Y(p[1]), 3 * sc, 0, 7); g.fill(); }
+    }
+    g.setLineDash([]); g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineWidth = 3 * sc; g.strokeStyle = 'rgba(0,0,0,.75)'; g.fillStyle = '#fff';
+    for (const p of D.points) {
+      if (!p.tags.name) continue; const peak = p.tags.natural === 'peak', big = /^(town|village)$/.test(p.tags.place || '');
+      g.font = `${big ? 700 : 600} ${(big ? 13 : 11) * sc}px Manrope, system-ui, sans-serif`;
+      const txt = (peak ? '▲ ' : '') + p.tags.name, x = X(p.xy[0]), y = Y(p.xy[1]); g.strokeText(txt, x, y); g.fillText(txt, x, y);
+    }
+    g.restore();
+  }
+  // wybór obszaru na podglądzie: przeciągnięcie poza ramką rysuje nową, wewnątrz ją przesuwa.
+  // st = { R, data (OSM), touched }; draw() rysuje od nowa (np. gdy dojdą dane z OSM)
+  function cropUI(cv, ov, st, onDraw) {
+    const g = cv.getContext('2d'), { cw, ch } = ov, img = new ImageData(ov.rgba, cw, ch), lw = Math.max(1, cw / 480);
+    let base = null, baseData;
+    const draw = () => {
+      if (!base || baseData !== st.data) {
+        base = document.createElement('canvas'); base.width = cw; base.height = ch; const b = base.getContext('2d');
+        b.putImageData(img, 0, 0); if (st.data) try { drawOSM(b, st.data, ov); } catch (e) { /* mapa to tylko dodatek */ } baseData = st.data;
+      }
+      const R = st.R; g.drawImage(base, 0, 0);
+      g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(0, 0, cw, R.y); g.fillRect(0, R.y + R.h, cw, ch - R.y - R.h); g.fillRect(0, R.y, R.x, R.h); g.fillRect(R.x + R.w, R.y, cw - R.x - R.w, R.h);
+      g.strokeStyle = '#D4F56A'; g.lineWidth = 2.5 * lw; g.strokeRect(R.x, R.y, R.w, R.h);
+      if (onDraw) onDraw(R);
+    };
+    const at = (e) => {   // canvas może być pomniejszony z marginesami (object-fit: contain)
+      const r = cv.getBoundingClientRect(), k = Math.min(r.width / cw, r.height / ch), ox = (r.width - cw * k) / 2, oy = (r.height - ch * k) / 2;
+      return [clamp((e.clientX - r.left - ox) / k, 0, cw), clamp((e.clientY - r.top - oy) / k, 0, ch)];
+    };
+    let a0 = null, mode = null, R0 = null;
+    cv.onpointerdown = (e) => {
+      a0 = at(e); const R = st.R; R0 = Object.assign({}, R); st.touched = true;
+      mode = a0[0] > R.x && a0[0] < R.x + R.w && a0[1] > R.y && a0[1] < R.y + R.h ? 'move' : 'new';
+      try { cv.setPointerCapture(e.pointerId); } catch (x) { /* */ }
+    };
+    cv.onpointermove = (e) => {
+      if (!a0) return; const b = at(e);
+      st.R = mode === 'move' ? Object.assign({}, R0, { x: clamp(R0.x + b[0] - a0[0], 0, cw - R0.w), y: clamp(R0.y + b[1] - a0[1], 0, ch - R0.h) })
+        : { x: Math.min(a0[0], b[0]), y: Math.min(a0[1], b[1]), w: Math.max(8, Math.abs(b[0] - a0[0])), h: Math.max(8, Math.abs(b[1] - a0[1])) };
+      draw();
+    };
+    cv.onpointerup = cv.onpointercancel = () => { a0 = null; };
+    draw(); return { draw };
+  }
+  // prostokąt (w pikselach podglądu) wokół wyciągów i tras, z zapasem; null gdy ich nie ma
+  function fitSlope(data, ov, marginM = 120) {
+    const D = projOSM(data); let a = [Infinity, Infinity, -Infinity, -Infinity], n = 0;
+    for (const l of D.lines) if ((l.tags.aerialway && l.tags.aerialway !== 'station') || l.tags['piste:type'] === 'downhill') for (const p of l.xy) {
+      const x = (p[0] - ov.minX) / ov.f, y = (ov.maxY - p[1]) / ov.f; if (x < 0 || y < 0 || x > ov.cw || y > ov.ch) continue;
+      a = [Math.min(a[0], x), Math.min(a[1], y), Math.max(a[2], x), Math.max(a[3], y)]; n++;
+    }
+    if (n < 2) return null;
+    const m = marginM / ov.f, x0 = clamp(a[0] - m, 0, ov.cw), y0 = clamp(a[1] - m, 0, ov.ch), x1 = clamp(a[2] + m, 0, ov.cw), y1 = clamp(a[3] + m, 0, ov.ch);
+    return { x: x0, y: y0, w: Math.max(8, x1 - x0), h: Math.max(8, y1 - y0) };
   }
 
   // ---------- GitHub: prywatne repo z górami ----------
@@ -262,6 +413,6 @@
   const objectsDoc = (t, objects, updatedAt, by) => ({ v: 1, id: t.id, name: t.name, objects, updatedAt: updatedAt || Date.now(), by: by || 'snow' });
 
   const api = { clamp, ile, W, slug, uid, b64ToBuf, bufToB64, utf8ToB64, b64ToUtf8, GEO, hAt, finish, terenToJSON, terenFrom, packJSON, packFrom,
-    parseAsc, sampler, extent, overview, gridStep, buildTerrain, LIFT, bboxWGS, overpassQuery, fetchOSM, osmToObjects, GitHub, objectsDoc };
+    parseAsc, sampler, extent, overview, gridStep, buildTerrain, LIFT, ROAD, roadKind, bboxWGS, overpassQuery, ovArea, fetchOSM, projOSM, clipRuns, joinLines, osmToObjects, freshOSM, drawOSM, fitSlope, cropUI, GitHub, objectsDoc };
   (typeof window !== 'undefined' ? window : globalThis).SnowGory = api;
 })();

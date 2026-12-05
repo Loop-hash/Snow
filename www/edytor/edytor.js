@@ -33,16 +33,17 @@ const DIFF = { zielona: '#2fa66a', niebieska: '#3b82f6', czerwona: '#e5484d', cz
 const TOOLS = [
   ['select', 'ti-pointer', 'Zaznacz', 'V'], ['lift', 'ti-aerial-lift', 'Wyciąg', 'W'], ['building', 'ti-building-cottage', 'Budynek', 'B'],
   ['lamp', 'ti-bulb', 'Lampa', 'L'], ['lamprow', 'ti-lamp', 'Rząd lamp', 'K'], ['cannon', 'ti-snowflake', 'Armatka', 'A'],
-  ['piste', 'ti-route', 'Trasa', 'T'], ['label', 'ti-tag', 'Napis', 'N'],
+  ['piste', 'ti-route', 'Trasa', 'T'], ['road', 'ti-road', 'Droga', 'D'], ['label', 'ti-tag', 'Napis', 'N'],
 ];
-const ICON = { lift: 'ti-aerial-lift', building: 'ti-building-cottage', lamp: 'ti-bulb', lamprow: 'ti-lamp', cannon: 'ti-snowflake', piste: 'ti-route', label: 'ti-tag' };
-const KIND = { lift: 'Wyciąg', building: 'Budynek', lamp: 'Lampa', lamprow: 'Rząd lamp', cannon: 'Armatka śnieżna', piste: 'Trasa', label: 'Napis' };
+const ROADC = { glowna: 0x4b4e56, lokalna: 0x5d6068, dojazd: 0x72757c, polna: 0x8c7653 };
+const ICON = { lift: 'ti-aerial-lift', building: 'ti-building-cottage', lamp: 'ti-bulb', lamprow: 'ti-lamp', cannon: 'ti-snowflake', piste: 'ti-route', road: 'ti-road', label: 'ti-tag' };
+const KIND = { lift: 'Wyciąg', building: 'Budynek', lamp: 'Lampa', lamprow: 'Rząd lamp', cannon: 'Armatka śnieżna', piste: 'Trasa', road: 'Droga', label: 'Napis' };
 
 // ---------- stan ----------
 let P = null;                       // paczka terenu
 const S = { objects: [], sel: null, tool: 'select', night: false, draft: null, contour: true,
-  lay: { las: true, zjazdy: true, obiekty: true, napisy: true, cienie: true },
-  opt: { liftKind: 'krzeselko', bPreset: 'chatka', lampH: 9, rowSp: 25, diff: 'niebieska', pisteW: 30 } };
+  lay: { las: true, zjazdy: true, obiekty: true, drogi: true, napisy: true, cienie: true },
+  opt: { liftKind: 'krzeselko', bPreset: 'chatka', lampH: 9, rowSp: 25, diff: 'niebieska', pisteW: 30, roadKind: 'lokalna' } };
 let hist = [], fut = [], lastSnap = '[]', updatedAt = 0;
 
 // ---------- teren ----------
@@ -171,6 +172,7 @@ function homeView() {
 }
 function applyLayers() {
   if (trees) trees.visible = S.lay.las; if (runsGrp) runsGrp.visible = S.lay.zjazdy;
+  for (const r of REG.values()) if (r.o.t === 'road') r.g.visible = S.lay.drogi;
   objRoot.visible = S.lay.obiekty; sun.castShadow = S.lay.cienie;
   $('legend').style.display = S.lay.zjazdy && P && P.runs && P.runs.length ? 'block' : 'none';
   U.contour.value = S.contour ? 1 : 0;
@@ -321,6 +323,8 @@ function buildObject(o) {
     const b = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.5, 1.7, 16), yl); b.rotation.z = -Math.PI / 2 + 0.45; b.castShadow = true; barrel.add(b);
     if (o.on !== false) { const sm = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.22, depthWrite: false }); const cone = new THREE.Mesh(new THREE.ConeGeometry(3.5, 14, 16, 1, true), sm); cone.rotation.z = -Math.PI / 2 + 0.45 + Math.PI; cone.position.set(Math.cos(0.45) * 7.8, Math.sin(0.45) * 7.8, 0); barrel.add(cone); }
   } else if (o.t === 'piste' && o.pts && o.pts.length > 1) buildPiste(o, g);
+  else if (o.t === 'road' && o.pts && o.pts.length > 1) { buildRoad(o, g); g.visible = S.lay.drogi; }
+  else if (o.t === 'label' && o.src === 'osm') { /* nazwa miejsca z OSM: sam napis */ }
   else if (o.t === 'label') { const [x, y] = o.p, gz = hAt(x, y), p = W(x, y, gz); addMesh(g, new THREE.CylinderGeometry(0.06, 0.06, 4, 5), mat('pole', 0x5b616b), p.x, gz + 2, p.z); addMesh(g, new THREE.SphereGeometry(0.35, 10, 8), mat('lime', 0xd4f56a), p.x, gz + 4.1, p.z); }
   g.traverse((m) => { if (m.isMesh && !m.material.transparent) m.receiveShadow = false; });
   return { g, anim };
@@ -349,6 +353,17 @@ function buildPiste(o, g) {
     for (const sd of [-1, 1]) { const x = P3[i][0] - dy / L * hw * sd, y = P3[i][1] + dx / L * hw * sd, w = W(x, y, hAt(x, y) + 0.9); addMesh(g, pg, pm, w.x, w.y, w.z); }
   }
 }
+function buildRoad(o, g) {   // asfaltowa (albo polna) wstęga przyklejona do terenu
+  const m = mat('road_' + o.kind, ROADC[o.kind] || ROADC.lokalna, { side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const P2 = smoothLine(o.pts, 3), hw = (o.w || 5) / 2, cols = 3, v = [], idx = [];
+  for (let i = 0; i < P2.length; i++) {
+    const a = P2[Math.max(0, i - 1)], b = P2[Math.min(P2.length - 1, i + 1)], dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L;
+    for (let c = 0; c < cols; c++) { const t = (c / (cols - 1) - 0.5) * 2 * hw, x = P2[i][0] + nx * t, y = P2[i][1] + ny * t, w = W(x, y, hAt(x, y) + 0.15); v.push(w.x, w.y, w.z); }
+    if (i) for (let c = 0; c < cols - 1; c++) { const k = i * cols + c, k0 = k - cols; idx.push(k0, k, k0 + 1, k0 + 1, k, k + 1); }
+  }
+  const rg = new THREE.BufferGeometry(); rg.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); rg.setIndex(idx); rg.computeVertexNormals();
+  const me = new THREE.Mesh(rg, m); me.receiveShadow = true; me.renderOrder = 1; g.add(me);
+}
 function rebuild(o) {
   const old = REG.get(o.id); if (old) { objRoot.remove(old.g); disposeTree(old.g); }
   const r = buildObject(o); objRoot.add(r.g); REG.set(o.id, { o, g: r.g, anim: r.anim });
@@ -358,7 +373,7 @@ function refreshLabels() {
   const box2 = $('labels'); box2.innerHTML = ''; labels = [];
   for (const o of S.objects) {
     let text = '', at = null, cls = 'lbl', color = '';
-    if (o.t === 'label') { text = o.text; at = [o.p[0], o.p[1], 5.2]; }
+    if (o.t === 'label') { text = o.text; at = [o.p[0], o.p[1], o.src === 'osm' ? 3 : 5.2]; if (o.osm) cls = 'lbl place'; }
     else if (o.t === 'lift') { text = o.name; at = [(o.a[0] + o.b[0]) / 2, (o.a[1] + o.b[1]) / 2, (LIFT[o.kind] || LIFT.krzeselko).h + 3]; }
     else if (o.t === 'building' && o.name) { text = o.name; at = [o.p[0], o.p[1], o.h + 4]; }
     else if (o.t === 'piste' && o.pts && o.pts.length) { text = o.name; at = [o.pts[0][0], o.pts[0][1], 3]; cls = 'lbl piste'; color = DIFF[o.diff]; }
@@ -387,8 +402,8 @@ function refreshSel() {
   if (selBox) { scene.remove(selBox); selBox.geometry.dispose(); selBox = null; }
   while (handleRoot.children.length) handleRoot.remove(handleRoot.children[0]);
   const o = getSel(); if (!o) return;
-  const r = REG.get(o.id); if (r && !['lift', 'lamprow', 'piste'].includes(o.t)) { selBox = new THREE.BoxHelper(r.g, 0xd4f56a); scene.add(selBox); }
-  const keys = o.t === 'lift' || o.t === 'lamprow' ? [['a'], ['b']] : o.t === 'piste' ? o.pts.map((_, i) => ['pts', i]) : [['p']];
+  const r = REG.get(o.id); if (r && !['lift', 'lamprow', 'piste', 'road', 'label'].includes(o.t)) { selBox = new THREE.BoxHelper(r.g, 0xd4f56a); scene.add(selBox); }
+  const keys = o.t === 'lift' || o.t === 'lamprow' ? [['a'], ['b']] : o.pts ? o.pts.map((_, i) => ['pts', i]) : [['p']];
   for (const k of keys) {
     const c = k[0] === 'pts' ? o.pts[k[1]] : o[k[0]], m = new THREE.Mesh(handleGeo, HANDLE);
     m.position.copy(W(c[0], c[1], hAt(c[0], c[1]) + (o.t === 'lift' ? LIFT[o.kind].st : 1))); m.renderOrder = 10; m.userData.key = k; handleRoot.add(m);
@@ -458,7 +473,7 @@ function pickHandle() { const h = rc.intersectObjects(handleRoot.children, false
 function pickObject() {
   if (!S.lay.obiekty) return null;
   const hits = rc.intersectObjects(objRoot.children, true);
-  for (const h of hits) { let o = h.object; while (o && !o.userData.oid) o = o.parent; if (o) return o.userData.oid; }
+  for (const h of hits) { let o = h.object, vis = h.object.visible; while (o && !o.userData.oid) { o = o.parent; if (o && !o.visible) vis = false; } if (o && vis) return o.userData.oid; }
   return null;
 }
 
@@ -473,7 +488,7 @@ cvs.addEventListener('pointerdown', (e) => {
   if (key) { drag = { key }; ctl.enabled = false; cvs.setPointerCapture(e.pointerId); return; }
   if (S.tool === 'select') {
     const id = pickObject();
-    if (id) { if (id !== S.sel) select(id); const hit = terrainHit(); if (hit) { drag = { body: true, from: hit, orig: JSON.stringify(getSel()) }; ctl.enabled = false; cvs.setPointerCapture(e.pointerId); } }
+    if (id) { if (id !== S.sel) select(id); const hit = getSel().t !== 'road' && terrainHit(); if (hit) { drag = { body: true, from: hit, orig: JSON.stringify(getSel()) }; ctl.enabled = false; cvs.setPointerCapture(e.pointerId); } }
   }
 });
 cvs.addEventListener('pointermove', (e) => {
@@ -498,7 +513,7 @@ cvs.addEventListener('pointerup', (e) => {
   const hit = terrainHit(); if (!hit) return;
   place(hit);
 });
-cvs.addEventListener('dblclick', () => { if (S.tool === 'piste') finishDraft(); });
+cvs.addEventListener('dblclick', () => { if (S.tool === 'piste' || S.tool === 'road') finishDraft(); });
 
 // ---------- wstawianie ----------
 function nextName(t, base) { return base + ' ' + (S.objects.filter((o) => o.t === t).length + 1); }
@@ -515,13 +530,15 @@ function place(hit) {
     if (t === 'lift') { const K = LIFT[S.opt.liftKind]; let A = a, B = pt; if (hAt(A[0], A[1]) > hAt(B[0], B[1])) [A, B] = [B, A]; add({ id: uid(), t, kind: S.opt.liftKind, name: nextName('lift', K.nazwa), a: A, b: B, sp: K.sp, h: K.h, cabs: true }); }
     else add({ id: uid(), t, a, b: pt, sp: S.opt.rowSp, h: S.opt.lampH });
     setTool('select');
-  } else if (t === 'piste') { if (!S.draft) S.draft = { pts: [] }; S.draft.pts.push(pt); drawDraft(); hint(`Punkt ${S.draft.pts.length}. Klikaj dalej w dół trasy, dwuklik albo Enter kończy, Esc anuluje.`); }
+  } else if (t === 'piste' || t === 'road') { if (!S.draft) S.draft = { pts: [] }; S.draft.pts.push(pt); drawDraft(); hint(`Punkt ${S.draft.pts.length}. Klikaj dalej ${t === 'piste' ? 'w dół trasy' : 'wzdłuż drogi'}, dwuklik albo Enter kończy, Esc anuluje.`); }
 }
 function finishDraft() {
-  if (S.tool === 'piste' && S.draft && S.draft.pts.length > 1) {
+  if ((S.tool === 'piste' || S.tool === 'road') && S.draft && S.draft.pts.length > 1) {
     const pts = S.draft.pts.filter((p, i, a) => i === 0 || Math.hypot(p[0] - a[i - 1][0], p[1] - a[i - 1][1]) > 1); S.draft = null; drawDraft();
     if (pts.length < 2) return;
-    add({ id: uid(), t: 'piste', name: nextName('piste', 'Trasa'), diff: S.opt.diff, w: S.opt.pisteW, pts }); setTool('select');
+    if (S.tool === 'road') add({ id: uid(), t: 'road', kind: S.opt.roadKind, name: '', w: G.ROAD[S.opt.roadKind].w, pts });
+    else add({ id: uid(), t: 'piste', name: nextName('piste', 'Trasa'), diff: S.opt.diff, w: S.opt.pisteW, pts });
+    setTool('select');
   }
 }
 const draftMat = new THREE.LineBasicMaterial({ color: 0xd4f56a, depthTest: false });
@@ -538,7 +555,7 @@ function updateDraftLine(hit) {
   const seq = pts.length > 1 ? smoothLine(pts, 3) : pts;
   for (const [x, y] of seq) v.push(W(x, y, hAt(x, y) + 0.8));
   draftLine.geometry.dispose(); draftLine.geometry = new THREE.BufferGeometry().setFromPoints(v);
-  if (hit && S.draft.pts.length) { const a = S.draft.pts[S.draft.pts.length - 1], L = Math.hypot(hit[0] - a[0], hit[1] - a[1]); if (S.tool !== 'piste') hint(`Długość ${L.toFixed(0)} m, przewyższenie ${Math.abs(hAt(hit[0], hit[1]) - hAt(a[0], a[1])).toFixed(0)} m. Kliknij, aby zakończyć.`); }
+  if (hit && S.draft.pts.length) { const a = S.draft.pts[S.draft.pts.length - 1], L = Math.hypot(hit[0] - a[0], hit[1] - a[1]); if (S.tool !== 'piste' && S.tool !== 'road') hint(`Długość ${L.toFixed(0)} m, przewyższenie ${Math.abs(hAt(hit[0], hit[1]) - hAt(a[0], a[1])).toFixed(0)} m. Kliknij, aby zakończyć.`); }
 }
 function hint(t) { const h = $('hint'); h.textContent = t; h.style.display = t ? 'block' : 'none'; }
 
@@ -547,7 +564,7 @@ function setTool(t) {
   S.tool = t; S.draft = null; drawDraft();
   document.querySelectorAll('.tool').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
   cvs.style.cursor = t === 'select' ? 'default' : 'crosshair';
-  const H = { lift: 'Kliknij dolną stację wyciągu.', building: 'Kliknij, gdzie postawić budynek.', lamp: 'Kliknij, gdzie postawić lampę.', lamprow: 'Kliknij początek rzędu lamp.', cannon: 'Kliknij, gdzie postawić armatkę.', piste: 'Klikaj punkty trasy od góry do dołu.', label: 'Kliknij, gdzie dodać napis.' };
+  const H = { lift: 'Kliknij dolną stację wyciągu.', building: 'Kliknij, gdzie postawić budynek.', lamp: 'Kliknij, gdzie postawić lampę.', lamprow: 'Kliknij początek rzędu lamp.', cannon: 'Kliknij, gdzie postawić armatkę.', piste: 'Klikaj punkty trasy od góry do dołu.', road: 'Klikaj punkty wzdłuż drogi.', label: 'Kliknij, gdzie dodać napis.' };
   hint(H[t] || ''); if (t !== 'select') S.sel = null; refreshSel(); renderPanel();
 }
 $('tools').innerHTML = TOOLS.map(([t, ic, n, k]) => `<button class="tool" data-tool="${t}" title="${n} (${k})"><i class="ti ${ic}" aria-hidden="true"></i>${n}<kbd>${k}</kbd></button>`).join('');
@@ -573,6 +590,8 @@ function renderPanel() {
     else if (o.t === 'cannon') f = fNum('rot', 'Kierunek', o.rot || 0, 0, 359, 1, '°') + `<label class="chk"><input type="checkbox" data-k="on" ${o.on !== false ? 'checked' : ''}> Śnieży</label>`;
     else if (o.t === 'piste') f = fTxt('name', 'Nazwa', o.name) + `<div class="f"><label>Trudność</label>${segs('diff', Object.keys(DIFF).map((k) => [k, `<span class="dot" style="background:${DIFF[k]}"></span>`]), o.diff)}</div>` + fNum('w', 'Szerokość', o.w || 30, 6, 120, 1, ' m') +
       `<div class="stats"><div><b>${lenOf(o).toFixed(0)} m</b><span>długość</span></div><div><b>${(hAt(o.pts[0][0], o.pts[0][1]) - hAt(o.pts[o.pts.length - 1][0], o.pts[o.pts.length - 1][1])).toFixed(0)} m</b><span>spadek</span></div></div><p>Przeciągnij zielone punkty, żeby poprawić przebieg.</p>`;
+    else if (o.t === 'road') f = fTxt('name', 'Nazwa', o.name) + `<div class="f"><label>Rodzaj</label>${segs('kind', Object.entries(G.ROAD).map(([k, v]) => [k, v.nazwa]), o.kind)}</div>` + fNum('w', 'Szerokość', o.w || 5, 2, 14, 0.5, ' m') +
+      `<div class="stats"><div><b>${lenOf(o).toFixed(0)} m</b><span>długość</span></div><div><b>${o.src === 'osm' ? 'OSM' : 'ręcznie'}</b><span>źródło</span></div></div><p>Drogę zmieniasz zielonymi punktami. Przy obracaniu widoku się nie przesuwa.</p>`;
     else if (o.t === 'label') f = fTxt('text', 'Tekst', o.text);
     p.innerHTML = `<div class="sec"><h3>${KIND[o.t]}</h3><h2>${esc(o.name || o.text || KIND[o.t])}</h2></div><div class="sec" id="form">${f}</div>
       <div class="row"><button class="btn" id="dup"><i class="ti ti-copy"></i>Duplikuj</button><button class="btn" id="del"><i class="ti ti-trash"></i>Usuń</button><button class="btn" id="look"><i class="ti ti-focus-2"></i>Pokaż</button></div>
@@ -585,21 +604,25 @@ function renderPanel() {
     if (S.tool === 'lift') f = segs('liftKind', Object.entries(LIFT).map(([k, v]) => [k, v.nazwa]), S.opt.liftKind) + '<p>Kliknij dolną, potem górną stację. Podpory, liny i krzesełka ustawią się same, z zapasem nad terenem.</p>';
     else if (S.tool === 'building') f = segs('bPreset', Object.entries(BPRE).map(([k, v]) => [k, v.nazwa]), S.opt.bPreset) + '<p>Wymiary, dach i kolory zmienisz po postawieniu.</p>';
     else if (S.tool === 'lamp' || S.tool === 'lamprow') f = (S.tool === 'lamprow' ? fNumOpt('rowSp', 'Co ile lampa', S.opt.rowSp, 8, 80, 1, ' m') : '') + fNumOpt('lampH', 'Wysokość', S.opt.lampH, 4, 20, 0.5, ' m') + '<p>Lampy świecą po przełączeniu na noc.</p>';
+    else if (S.tool === 'road') f = segs('roadKind', Object.entries(G.ROAD).map(([k, v]) => [k, v.nazwa]), S.opt.roadKind) + '<p>Klikaj punkty wzdłuż drogi. Dwuklik albo Enter kończy.</p>';
     else if (S.tool === 'piste') f = segs('diff', Object.keys(DIFF).map((k) => [k, `<span class="dot" style="background:${DIFF[k]}"></span> ${k}`]), S.opt.diff) + fNumOpt('pisteW', 'Szerokość', S.opt.pisteW, 6, 120, 1, ' m') + '<p>Klikaj środek trasy od góry do dołu. Dwuklik albo Enter kończy.</p>';
     else f = '<p>Kliknij na terenie.</p>';
     p.innerHTML = `<div class="sec"><h3>Narzędzie</h3><h2>${TOOLS.find((x) => x[0] === S.tool)[2]}</h2></div><div class="sec">${f}</div>`;
     return;
   }
   const cnt = (t) => S.objects.filter((o) => o.t === t).length, nT = P ? P.trees.length / 3 : 0;
-  const list = S.objects.map((o) => `<button data-id="${o.id}" class="${o.id === S.sel ? 'on' : ''}"><i class="ti ${ICON[o.t]}"></i>${esc(o.name || o.text || KIND[o.t])}</button>`).join('');
+  const nRoad = cnt('road'), listed = S.objects.filter((o) => o.t !== 'road');
+  const list = listed.map((o) => `<button data-id="${o.id}" class="${o.id === S.sel ? 'on' : ''}"><i class="ti ${ICON[o.t]}"></i>${esc(o.name || o.text || KIND[o.t])}</button>`).join('');
   p.innerHTML = `<div class="sec"><h3>Góra</h3><h2>${esc(P ? P.name : '')}</h2>
     <div class="stats"><div><b>${P ? (P.zmax).toFixed(0) : 0} m</b><span>różnica wysokości</span></div><div><b>${P ? (P.w / 1000).toFixed(2) + '×' + (P.h / 1000).toFixed(2) : ''} km</b><span>obszar, siatka ${P ? P.step : ''} m</span></div><div><b>${nT.toLocaleString('pl-PL')}</b><span>drzew z danych</span></div><div><b>${cnt('lift')}</b><span>${G.ile(cnt('lift'), G.W.lift).split(' ')[1]}</span></div></div></div>
     <div class="sec"><h3>Warstwy</h3>
-      ${[['las', 'Las'], ['zjazdy', 'Twoje zjazdy'], ['obiekty', 'Obiekty'], ['napisy', 'Napisy'], ['cienie', 'Cienie']].map(([k, l]) => `<label class="chk"><input type="checkbox" data-lay="${k}" ${S.lay[k] ? 'checked' : ''}> ${l}</label>`).join('')}
+      ${[['las', 'Las'], ['zjazdy', 'Twoje zjazdy'], ['obiekty', 'Obiekty'], ['drogi', 'Drogi'], ['napisy', 'Napisy'], ['cienie', 'Cienie']].map(([k, l]) => `<label class="chk"><input type="checkbox" data-lay="${k}" ${S.lay[k] ? 'checked' : ''}> ${l}</label>`).join('')}
       <label class="chk"><input type="checkbox" id="contour" ${S.contour ? 'checked' : ''}> Poziomice co 10 m</label></div>
-    <div class="sec"><h3>Obiekty (${S.objects.length})</h3>${S.objects.length ? `<div class="list" id="olist">${list}</div>` : `<div class="empty"><b>Pusto na stoku.</b> Zacznij od wyciągu: wybierz <b>Wyciąg</b> po lewej i kliknij dolną, a potem górną stację. Wyciągi, trasy i budynki możesz też wczytać z OpenStreetMap w <b>Importuj</b>.</div>`}</div>
+    <div class="sec"><h3>Obiekty (${listed.length})</h3>${listed.length ? `<div class="list" id="olist">${list}</div>` : `<div class="empty"><b>Pusto na stoku.</b> Zacznij od wyciągu: wybierz <b>Wyciąg</b> po lewej i kliknij dolną, a potem górną stację. Wyciągi, trasy, drogi i budynki możesz też wczytać z OpenStreetMap w <b>Importuj</b>.</div>`}
+      ${nRoad ? `<p>${G.ile(nRoad, G.W.road)} na mapie. Kliknij drogę, żeby ją zmienić.</p><div class="row"><button class="btn" id="delroads"><i class="ti ti-trash"></i>Usuń wszystkie drogi</button></div>` : ''}</div>
     <div class="sec"><h3>Sterowanie</h3><p>Lewy przycisk obraca, prawy przesuwa, kółko przybliża. Skróty narzędzi są pod ich nazwami.</p><div class="row"><button class="btn" id="home"><i class="ti ti-home"></i>Widok startowy</button></div></div>`;
   $('home').onclick = homeView;
+  if ($('delroads')) $('delroads').onclick = () => { for (const o of S.objects) if (o.t === 'road') { const r = REG.get(o.id); if (r) { objRoot.remove(r.g); disposeTree(r.g); REG.delete(o.id); } } S.objects = S.objects.filter((o) => o.t !== 'road'); commit(); renderPanel(); toast('Usunięto drogi. Ctrl+Z przywraca.'); };
   const ol = $('olist'); if (ol) ol.addEventListener('click', (e) => { const b = e.target.closest('[data-id]'); if (b) { select(b.dataset.id); focusOn(getSel()); } });
   p.querySelectorAll('[data-lay]').forEach((c) => c.addEventListener('change', () => { S.lay[c.dataset.lay] = c.checked; applyLayers(); }));
   $('contour').addEventListener('change', (e) => { S.contour = e.target.checked; applyLayers(); });
@@ -608,7 +631,7 @@ function fNumOpt(k, label, v, min, max, st, unit) { return fNum(k, label, v, min
 $('panel').addEventListener('click', (e) => {
   const b = e.target.closest('.seg button'); if (!b) return;
   const key = b.parentElement.dataset.opt, v = b.dataset.v, o = getSel();
-  if (o && key in o) { o[key] = v; if (key === 'kind') { o.sp = LIFT[v].sp; o.h = LIFT[v].h; } rebuild(o); refreshSel(); commit(); renderPanel(); }
+  if (o && key in o) { o[key] = v; if (key === 'kind' && o.t === 'lift') { o.sp = LIFT[v].sp; o.h = LIFT[v].h; } if (key === 'kind' && o.t === 'road') o.w = G.ROAD[v].w; rebuild(o); refreshSel(); commit(); renderPanel(); }
   else { S.opt[key] = v; renderPanel(); }
 });
 $('panel').addEventListener('input', (e) => {
@@ -727,21 +750,20 @@ $('exp').onclick = () => { if (!P) return; downloadText(P.id + '.snowgora.json',
 
 // ---------- import ----------
 function addOSM(data) {   // bez dublowania tego, co już stoi na stoku
-  const r = G.osmToObjects(data, P, S.objects), near = (p, q, d) => p && q && Math.hypot(p[0] - q[0], p[1] - q[1]) < d;
-  const fresh = r.objects.filter((n) => !S.objects.some((o) => o.t === n.t && (near(o.a, n.a, 12) || near(o.p, n.p, 4) || (o.pts && n.pts && near(o.pts[0], n.pts[0], 12)))));
+  const r = G.osmToObjects(data, P, S.objects), fresh = G.freshOSM(S.objects, r.objects);
   S.objects.push(...fresh); rebuildAll(); commit();
   return r.text + (fresh.length < r.objects.length ? ` Pominąłem ${r.objects.length - fresh.length} już istniejących.` : '');
 }
 function importDialog() {
   modal(`<h2>Importuj</h2>
-  ${P ? `<div class="opt"><b>Wyciągi, trasy i budynki z OpenStreetMap</b><p>Dodaje do góry ${esc(P.name)} to, co jest w OSM w tym obszarze. Już postawione obiekty nie zdublują się.</p>
+  ${P ? `<div class="opt"><b>Wyciągi, trasy, drogi i budynki z OpenStreetMap</b><p>Dodaje do góry ${esc(P.name)} to, co jest w OSM w tym obszarze. Już postawione obiekty nie zdublują się.</p>
     <div class="row"><button class="btn pri" id="osmgo"><i class="ti ti-download"></i>Pobierz z OpenStreetMap</button></div>
     <details><summary>Albo plik z overpass-turbo</summary><pre id="oq"></pre><div class="row"><button class="btn" id="copyq"><i class="ti ti-copy"></i>Kopiuj zapytanie</button><a class="btn" href="https://overpass-turbo.eu/" target="_blank" rel="noopener"><i class="ti ti-external-link"></i>overpass-turbo.eu</a></div><input type="file" id="fosm" accept=".geojson,.json"></details></div>` : ''}
   <div class="opt"><b>Nowa góra z geoportalu</b><p>NMT to rzeźba terenu (wymagany), NMPT to pokrycie terenu, z niego powstaje las. Możesz dać po kilka arkuszy .asc naraz.</p>
     <div class="f"><label for="fnmt">NMT .asc</label><input type="file" id="fnmt" multiple></div>
     <div class="f"><label for="fnmpt">NMPT .asc</label><input type="file" id="fnmpt" multiple></div>
     <div class="f"><label for="gname">Nazwa</label><input type="text" id="gname" placeholder="np. Szczyrk SMR"></div>
-    <label class="chk"><input type="checkbox" id="gosm" checked> Od razu pobierz wyciągi i trasy z OpenStreetMap</label>
+    <label class="chk"><input type="checkbox" id="gosm" checked> Od razu dodaj obiekty z OpenStreetMap (wyciągi, trasy, drogi, budynki)</label>
     <div class="row"><button class="btn pri" id="goasc"><i class="ti ti-mountain"></i>Wczytaj teren</button></div></div>
   <div class="opt"><b>Paczka góry (.json)</b><p>Plik zapisany przyciskiem Pobierz plik.</p><input type="file" id="fpack" accept=".json,application/json"></div>
   <div class="row"><span class="sp"></span><button class="btn" data-close>Zamknij</button></div>`);
@@ -769,27 +791,28 @@ function importDialog() {
 }
 $('imp').onclick = () => importDialog();
 function cropDialog(nmt, nmpt, name, osm) {
-  const ov = G.overview(nmt, 520), { cw, ch, f } = ov;
-  modal(`<h2>Wybierz obszar</h2><p>Przeciągnij prostokąt wokół stoku. Im mniejszy obszar, tym dokładniejsza siatka.</p><canvas id="cropc" width="${cw}" height="${ch}"></canvas><p id="cinfo"></p><div class="row"><span class="sp"></span><button class="btn" data-close>Anuluj</button><button class="btn pri" id="cgo">Zbuduj górę</button></div>`);
-  const cv = $('cropc'), g = cv.getContext('2d'), img = new ImageData(ov.rgba, cw, ch);
-  let R = { x: cw * 0.1, y: ch * 0.1, w: cw * 0.8, h: ch * 0.8 }, a0 = null;
-  const draw = () => {
-    g.putImageData(img, 0, 0); g.fillStyle = 'rgba(0,0,0,.45)'; g.fillRect(0, 0, cw, ch); g.putImageData(img, 0, 0, R.x, R.y, R.w, R.h);
-    g.strokeStyle = '#D4F56A'; g.lineWidth = 2; g.strokeRect(R.x, R.y, R.w, R.h);
-    const wm = R.w * f, hm = R.h * f; $('cinfo').textContent = `${(wm / 1000).toFixed(2)} × ${(hm / 1000).toFixed(2)} km, siatka ${G.gridStep(wm, hm)} m, ${nmpt.length ? 'las z NMPT' : 'bez lasu (brak NMPT)'}`;
-  };
-  const at = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * cw, (e.clientY - r.top) / r.height * ch]; };
-  cv.onpointerdown = (e) => { a0 = at(e); cv.setPointerCapture(e.pointerId); };
-  cv.onpointermove = (e) => { if (!a0) return; const b = at(e); R = { x: Math.min(a0[0], b[0]), y: Math.min(a0[1], b[1]), w: Math.max(8, Math.abs(b[0] - a0[0])), h: Math.max(8, Math.abs(b[1] - a0[1])) }; draw(); };
-  cv.onpointerup = () => { a0 = null; };
-  draw();
+  const ov = G.overview(nmt, 640), { cw, ch, f } = ov, st = { R: { x: cw * 0.1, y: ch * 0.1, w: cw * 0.8, h: ch * 0.8 }, data: null, touched: false };
+  modal(`<h2>Wybierz obszar</h2><p>Przeciągnij prostokąt wokół stoku, ramkę przesuwasz od środka. Im mniejszy obszar, tym dokładniejsza siatka.</p><canvas id="cropc" width="${cw}" height="${ch}"></canvas>
+    <p class="mapkey"><span><i style="background:#f6c445"></i>główna</span><span><i style="background:#fff;outline:1px solid #555"></i>droga</span><span><i class="d" style="border-color:#a0763a"></i>polna</span><span><i style="background:#d81e3c"></i>wyciąg</span><span><i class="d" style="border-color:#3b82f6"></i>trasa</span></p>
+    <p id="cosm">Pobieram drogi i wyciągi z OpenStreetMap…</p><p id="cinfo"></p>
+    <div class="row"><button class="btn" id="cfit" hidden><i class="ti ti-focus-2"></i>Dopasuj do stoku</button><span class="sp"></span><button class="btn" data-close>Anuluj</button><button class="btn pri" id="cgo">Zbuduj górę</button></div>`);
+  const ui = G.cropUI($('cropc'), ov, st, (R) => { const wm = R.w * f, hm = R.h * f; $('cinfo').textContent = `${(wm / 1000).toFixed(2)} × ${(hm / 1000).toFixed(2)} km, siatka ${G.gridStep(wm, hm)} m, ${nmpt.length ? 'las z NMPT' : 'bez lasu (brak NMPT)'}`; });
+  let fit = null;
+  G.fetchOSM(G.ovArea(ov)).then((d) => {
+    if (!$('cropc')) return;
+    st.data = d; fit = G.fitSlope(d, ov); if (fit && !st.touched) st.R = Object.assign({}, fit);
+    $('cosm').textContent = fit ? 'Mapa z OpenStreetMap. Ramka objęła wyciągi i trasy.' : 'Mapa z OpenStreetMap (bez wyciągów w tym miejscu).';
+    $('cfit').hidden = !fit; ui.draw();
+  }).catch(() => { if ($('cosm')) $('cosm').textContent = 'Nie pobrałem mapy z OpenStreetMap. Widać samą rzeźbę terenu.'; });
+  $('cfit').onclick = () => { if (fit) { st.R = Object.assign({}, fit); ui.draw(); } };
+  const R = () => st.R;
   $('cgo').onclick = () => {
     const btn = $('cgo'); btn.disabled = true; btn.textContent = 'Liczę teren i las…';
     setTimeout(async () => {
       try {
-        const t = G.buildTerrain(nmt, nmpt, name, ov.minX + R.x * f, ov.maxY - (R.y + R.h) * f, R.w * f, R.h * f);
+        const r0 = R(), t = G.buildTerrain(nmt, nmpt, name, ov.minX + r0.x * f, ov.maxY - (r0.y + r0.h) * f, r0.w * f, r0.h * f);
         let objs = [], msg = '';
-        if (osm) { btn.textContent = 'Pobieram z OpenStreetMap…'; try { const r = G.osmToObjects(await G.fetchOSM(t), t, []); objs = r.objects; msg = ' ' + r.text; } catch (e) { msg = ' OpenStreetMap nie odpowiedział, spróbuj później w Importuj.'; } }
+        if (osm) { btn.textContent = 'Dodaję z OpenStreetMap…'; try { const r = G.osmToObjects(st.data || await G.fetchOSM(t), t, []); objs = r.objects; msg = ' ' + r.text; } catch (e) { msg = ' OpenStreetMap nie odpowiedział, spróbuj później w Importuj.'; } }
         if (saveT) await saveGH(); await freeId(t);
         closeModal(); openMountain(t, objs, { isNew: true });
         toast(`Gotowe: ${t.name}, ${G.ile(t.trees.length / 3, G.W.tree)}.${msg}`, 6000);

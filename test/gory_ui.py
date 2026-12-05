@@ -25,7 +25,13 @@ OVERPASS = {'elements': [
     {'type': 'way', 'tags': {'aerialway': 't-bar', 'name': 'Orczyk Las'}, 'geometry': [ll(160, 80), ll(170, 420)]},
     {'type': 'way', 'tags': {'piste:type': 'downhill', 'piste:difficulty': 'easy', 'name': 'Niebieska'}, 'geometry': [ll(200, 620), ll(170, 400), ll(195, 200), ll(185, 30)]},
     {'type': 'way', 'tags': {'piste:type': 'downhill', 'piste:difficulty': 'advanced', 'name': 'Czarna'}, 'geometry': [ll(270, 610), ll(290, 300), ll(265, 40)]},
-    {'type': 'way', 'tags': {'building': 'yes', 'name': 'Karczma'}, 'geometry': [ll(240, 15), ll(262, 22), ll(258, 34), ll(236, 27), ll(240, 15)]}]}
+    {'type': 'way', 'tags': {'building': 'yes', 'name': 'Karczma'}, 'geometry': [ll(240, 15), ll(262, 22), ll(258, 34), ll(236, 27), ll(240, 15)]},
+    {'type': 'way', 'tags': {'highway': 'secondary', 'name': 'Zakopiańska'}, 'geometry': [ll(-20, 8), ll(150, 12), ll(300, 6), ll(440, 14)]},
+    {'type': 'way', 'tags': {'highway': 'residential'}, 'geometry': [ll(150, 12), ll(140, 90), ll(120, 160)]},
+    {'type': 'way', 'tags': {'highway': 'track'}, 'geometry': [ll(300, 6), ll(330, 200), ll(310, 420), ll(260, 630)]},
+    {'type': 'way', 'tags': {'highway': 'service'}, 'geometry': [ll(240, 15), ll(215, 40)]},
+    {'type': 'node', 'lat': ll(60, 30)['lat'], 'lon': ll(60, 30)['lon'], 'tags': {'place': 'village', 'name': 'Spytkowice'}},
+    {'type': 'node', 'lat': ll(250, 625)['lat'], 'lon': ll(250, 625)['lon'], 'tags': {'natural': 'peak', 'name': 'Wierch', 'ele': '760'}}]}
 
 # ---- udawany GitHub: repo w pamięci ----
 FILES = {}; COMMITS = []; sha_n = [0]
@@ -76,6 +82,9 @@ try:
         app.click('[data-act=m-import]'); app.set_input_files('#mNmt', OUT + '/nmt.asc'); app.wait_for_timeout(200); app.set_input_files('#mNmpt', OUT + '/nmpt.asc'); app.wait_for_timeout(200)
         app.fill('#mName', 'Spytkowice Test'); app.screenshot(path=OUT + '/a3_import.png')
         app.click('[data-act=m-imp-next]'); app.wait_for_selector('#mCrop', timeout=30000); app.wait_for_timeout(300)
+        app.wait_for_function("document.getElementById('mOsmInfo') && !/Pobieram/.test(document.getElementById('mOsmInfo').textContent)", timeout=15000); app.wait_for_timeout(300)
+        print('mapa OSM:', app.locator('#mOsmInfo').inner_text(), '| dopasuj widoczne:', app.locator('#mFit').is_visible(), '|', app.locator('#mCropInfo').inner_text())
+        app.screenshot(path=OUT + '/a4a_kadr_mapa.png')
         cb = app.locator('#mCrop').bounding_box(); app.mouse.move(cb['x'] + cb['width'] * .05, cb['y'] + cb['height'] * .03); app.mouse.down(); app.mouse.move(cb['x'] + cb['width'] * .95, cb['y'] + cb['height'] * .97, steps=6); app.mouse.up()
         print('kadr:', app.locator('#mCropInfo').inner_text()); app.screenshot(path=OUT + '/a4_kadr.png')
         app.click('[data-act=m-imp-build]'); app.wait_for_selector('.mtn', timeout=60000); app.wait_for_timeout(2500)
@@ -92,12 +101,18 @@ try:
         ed.screenshot(path=OUT + '/e1_edytor.png')
         ed.evaluate("()=>{const s=__snow; s.setTool('building'); s.place([150,30]); s.setTool('lamprow'); s.place([205,60]); s.place([215,560]); s.setTool('select');}")
         ed.evaluate("()=>__snow.saveGH()"); ed.wait_for_timeout(1200); print('edytor zapis:', ed.locator('#cloud').inner_text(), COMMITS[-1:])
+        print('drogi w edytorze:', ed.evaluate("__snow.S.objects.filter(o=>o.t==='road').map(o=>o.kind+':'+o.pts.length).join(' ')"), '| napisy:', ed.evaluate("__snow.S.objects.filter(o=>o.t==='label').map(o=>o.text).join(', ')"))
         ed.evaluate("__snow.setNight(true)"); ed.wait_for_timeout(800); ed.screenshot(path=OUT + '/e2_noc.png')
+        ed.evaluate("__snow.setNight(false)")
+        ed.click('#imp'); ed.set_input_files('#fnmt', OUT + '/nmt.asc'); ed.set_input_files('#fnmpt', OUT + '/nmpt.asc'); ed.fill('#gname', 'Druga'); ed.click('#goasc')
+        ed.wait_for_selector('#cropc', timeout=30000); ed.wait_for_function("!/Pobieram/.test(document.getElementById('cosm').textContent)", timeout=15000); ed.wait_for_timeout(300)
+        print('edytor kadr:', ed.locator('#cosm').inner_text()); ed.screenshot(path=OUT + '/e4_kadr.png'); ed.click('[data-close]')
         ed.click('#gory'); ed.wait_for_timeout(800); ed.screenshot(path=OUT + '/e3_gory.png')
         # apka pobiera zmiany
         app.click('[data-act=m-sync]'); app.wait_for_timeout(2500)
         print('apka po sync:', app.locator('.card .dim').first.inner_text(), '|', app.locator('.mtn').first.inner_text().replace('\n', ' | '))
         app.screenshot(path=OUT + '/a7_po_sync.png')
+        app.click('[data-act=m-osm]'); app.wait_for_timeout(2500); print('dodaj z OSM drugi raz:', app.locator('.toast, #toast').last.inner_text() if app.locator('.toast, #toast').count() else '?')
         app.click('[data-act=m-del]'); app.click('[data-act=m-del-yes]'); app.wait_for_timeout(1500)
         print('po usunięciu w apce, GitHub:', sorted(FILES), '| lista:', app.locator('.mtn').count())
         b.close()

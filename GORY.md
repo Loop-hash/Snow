@@ -1,7 +1,7 @@
 # Góry Snow: import, edytor, format
 
 Jak to działa:
-1. **Apka → Mapa → Importuj górę**: pliki NMT (i NMPT dla lasu) `.asc` z geoportal.gov.pl, zaznaczenie stoku, wyciągi i trasy z OpenStreetMap. Apka liczy teren i drzewa.
+1. **Apka → Mapa → Importuj górę**: pliki NMT (i NMPT dla lasu) `.asc` z geoportal.gov.pl. Przy zaznaczaniu stoku na podglądzie są drogi, wyciągi, trasy, budynki i nazwy miejsc z OpenStreetMap, a ramka sama obejmuje wyciągi i trasy. Apka liczy teren i drzewa i dodaje obiekty z OSM. Przycisk **Dodaj z OSM** dociąga do istniejącej góry to, czego jeszcze na niej nie ma (np. drogi).
 2. Apka wysyła górę do prywatnego repo **`snow-gory`** na GitHubie (token w Ustawieniach → Góry na GitHubie).
 3. **Edytor na komputerze**: https://loop-hash.github.io/Snow/edytor/ (kod w `www/edytor/`). Otwiera góry z tego samego repo, zapisuje zmiany co kilka sekund.
 4. Apka pobiera zmiany przyciskiem **Synchronizuj** na ekranie Mapa. Ten sam edytor otwiera się w apce jako podgląd 3D (bez edycji).
@@ -39,6 +39,9 @@ Obiekty:
 - `lamp`: `p`, `h`; `lamprow`: `a`, `b`, `sp`, `h`
 - `cannon`: `p`, `rot`, `on`
 - `piste`: `name`, `diff` (zielona / niebieska / czerwona / czarna), `w` [m], `pts` (od góry do dołu)
-- `label`: `p`, `text`
+- `road`: `kind` (glowna / lokalna / dojazd / polna), `name`, `w` [m], `pts`; z OSM przycięte do krawędzi terenu
+- `label`: `p`, `text`; nazwy miejscowości i szczytów z OSM mają `src: "osm"` i `osm` (place / peak)
+
+Obiekty z OpenStreetMap mają `src: "osm"`.
 
 Źródła: NMT i NMPT z geoportal.gov.pl (GUGiK), wyciągi/trasy/budynki z OpenStreetMap (© współtwórcy OSM, ODbL).

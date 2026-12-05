@@ -21,6 +21,8 @@ function thumb(t, objects) {
   g.fillStyle = 'rgba(38,70,58,.75)';
   for (let k = 0; k < t.trees.length; k += 3) { const x = t.trees[k] * t.ts / sx, y = H - t.trees[k + 1] * t.ts / sy; g.fillRect(x - 0.7, y - 0.7, 1.4, 1.4); }
   const P = (p) => [p[0] / sx, H - p[1] / sy];
+  g.lineCap = 'round';
+  for (const o of objects || []) if (o.t === 'road' && o.pts) { g.strokeStyle = o.kind === 'polna' ? 'rgba(120,86,40,.8)' : o.kind === 'glowna' ? '#d9a521' : 'rgba(70,72,78,.9)'; g.lineWidth = o.kind === 'glowna' ? 1.6 : 1; g.beginPath(); o.pts.forEach((p, i) => (i ? g.lineTo(...P(p)) : g.moveTo(...P(p)))); g.stroke(); }
   for (const o of objects || []) {
     if (o.t === 'lift') { g.strokeStyle = '#121316'; g.lineWidth = 1.4; g.beginPath(); g.moveTo(...P(o.a)); g.lineTo(...P(o.b)); g.stroke(); }
     if (o.t === 'piste' && o.pts) { g.strokeStyle = { zielona: '#2fa66a', niebieska: '#3b82f6', czerwona: '#e5484d', czarna: '#1c1d21' }[o.diff] || '#3b82f6'; g.lineWidth = 2; g.beginPath(); o.pts.forEach((p, i) => (i ? g.lineTo(...P(p)) : g.moveTo(...P(p)))); g.stroke(); }
@@ -58,7 +60,7 @@ export function createMapa({ toast, rerender, esc, log }) {
         <small>${s.zmax ? `${s.zmax - s.zmin} m przewyższenia · ${(s.w / 1000).toFixed(1)}×${(s.h / 1000).toFixed(1)} km` : ''}</small>
         <small>${G.ile(nl, G.W.lift)} · ${G.ile(np, G.W.piste)} · ${G.ile(Math.round(s.trees || 0), G.W.tree)}</small>${badge}
         ${conf && c ? '<small>Zniknie też z GitHuba i z edytora.</small>' : ''}<div class="btns">${conf ? `<button class="btn ghost" data-act="m-del-no">Nie</button><button class="btn red" data-act="m-del-yes" data-id="${esc(r.id)}">Usuń na pewno</button>`
-          : `<button class="btn lime" data-act="m-3d" data-id="${esc(r.id)}">Zobacz 3D</button><button class="btn ghost" data-act="m-del" data-id="${esc(r.id)}">Usuń</button>`}</div></div></div>`;
+          : `<button class="btn lime" data-act="m-3d" data-id="${esc(r.id)}">Zobacz 3D</button><button class="btn" data-act="m-osm" data-id="${esc(r.id)}" ${M.osmBusy ? 'disabled' : ''}>${M.osmBusy === r.id ? 'Pobieram…' : 'Dodaj z OSM'}</button><button class="btn ghost" data-act="m-del" data-id="${esc(r.id)}">Usuń</button>`}</div></div></div>`;
     }).join('');
     h += '</section><button class="btn lime wide" data-act="m-import">Importuj górę</button>';
     h += `<section class="card"><span class="h">Skąd wziąć pliki</span><ol class="steps">
@@ -73,16 +75,18 @@ export function createMapa({ toast, rerender, esc, log }) {
     const I = M.imp;
     if (I.step === 'busy') return `<section class="card center"><span class="h">Nowa góra</span><div class="spin"></div><p class="dim2">${esc(I.msg)}</p></section>`;
     if (I.step === 'crop') return `<section class="card"><div class="row-between"><span class="h">Wybierz obszar</span><button class="btn ghost small" data-act="m-imp-cancel">Anuluj</button></div>
-      <p class="dim">Przeciągnij palcem prostokąt wokół stoku. Im mniejszy obszar, tym dokładniejsza siatka.</p>
-      <canvas id="mCrop" class="crop" width="${I.ov.cw}" height="${I.ov.ch}"></canvas><p class="dim" id="mCropInfo"></p>
-      <div class="btns"><button class="btn lime" data-act="m-imp-build">Zbuduj górę</button></div></section>`;
+      <p class="dim">Przeciągnij palcem prostokąt wokół stoku. Ramkę przesuwasz, ciągnąc ją od środka. Im mniejszy obszar, tym dokładniejsza siatka.</p>
+      <canvas id="mCrop" class="crop" width="${I.ov.cw}" height="${I.ov.ch}"></canvas>
+      <p class="mapkey"><span><i style="background:#f6c445"></i>główna</span><span><i style="background:#fff"></i>droga</span><span><i class="d" style="border-color:#a0763a"></i>polna</span><span><i style="background:#d81e3c"></i>wyciąg</span><span><i class="d" style="border-color:#3b82f6"></i>trasa</span></p>
+      <p class="dim" id="mOsmInfo">${esc(osmInfo(I))}</p><p class="dim" id="mCropInfo"></p>
+      <div class="btns"><button class="btn lime" data-act="m-imp-build">Zbuduj górę</button><button class="btn" data-act="m-imp-fit" id="mFit" ${I.fit ? '' : 'hidden'}>Dopasuj do stoku</button></div></section>`;
     const fl = (a) => (a.length ? a.map((f) => esc(f.name)).join(', ') : 'nie wybrano');
     return `<section class="card"><div class="row-between"><span class="h">Nowa góra</span><button class="btn ghost small" data-act="m-imp-cancel">Anuluj</button></div>
       <p class="dim">Pliki .asc z geoportalu. Możesz wybrać kilka arkuszy naraz.</p>
       <label class="fpick"><span><b>NMT · rzeźba terenu</b><small>${fl(I.nmt)}</small></span><span class="btn">Wybierz</span><input type="file" id="mNmt" multiple></label>
       <label class="fpick"><span><b>NMPT · las (opcjonalnie)</b><small>${fl(I.nmpt)}</small></span><span class="btn">Wybierz</span><input type="file" id="mNmpt" multiple></label>
       <label class="fld"><span>Nazwa</span><input type="text" id="mName" value="${esc(I.name)}" placeholder="np. Szczyrk SMR"></label>
-      <label class="sw"><span><b>Wyciągi i trasy z OpenStreetMap</b><small>Pobiorą się same dla wybranego obszaru.</small></span><input type="checkbox" id="mOsm" ${I.osm ? 'checked' : ''}></label>
+      <label class="sw"><span><b>Obiekty z OpenStreetMap</b><small>Wyciągi, trasy, drogi, budynki i nazwy miejsc dla wybranego obszaru.</small></span><input type="checkbox" id="mOsm" ${I.osm ? 'checked' : ''}></label>
       <div class="btns"><button class="btn lime" data-act="m-imp-next" ${I.nmt.length ? '' : 'disabled'}>Dalej: wybierz obszar</button></div></section>`;
   }
   function afterRender() {
@@ -94,21 +98,28 @@ export function createMapa({ toast, rerender, esc, log }) {
     const nm = document.getElementById('mName'); if (nm) nm.addEventListener('input', (e) => { I.name = e.target.value; });
     if (I.step === 'crop') drawCrop();
   }
+  function osmInfo(I) {
+    return I.osmState === 'ok' ? (I.fit ? 'Mapa z OpenStreetMap. Ramka objęła wyciągi i trasy, popraw ją w razie potrzeby.' : 'Mapa z OpenStreetMap (w tym miejscu nie ma wyciągów w OSM).')
+      : I.osmState === 'err' ? 'Nie pobrałem mapy z OpenStreetMap (brak internetu?). Widać samą rzeźbę terenu.' : 'Pobieram drogi i wyciągi z OpenStreetMap…';
+  }
   function drawCrop() {
     const I = M.imp, cv = document.getElementById('mCrop'); if (!cv) return;
-    const { cw, ch, f } = I.ov, g = cv.getContext('2d'), img = new ImageData(I.ov.rgba, cw, ch);
-    const draw = () => {
-      const R = I.R; g.putImageData(img, 0, 0); g.fillStyle = 'rgba(0,0,0,.5)'; g.fillRect(0, 0, cw, ch); g.putImageData(img, 0, 0, R.x, R.y, R.w, R.h);
-      g.strokeStyle = '#D4F56A'; g.lineWidth = 3; g.strokeRect(R.x, R.y, R.w, R.h);
+    const f = I.ov.f;
+    I.ui = G.cropUI(cv, I.ov, I, (R) => {
       const wm = R.w * f, hm = R.h * f, info = document.getElementById('mCropInfo');
       if (info) info.textContent = `${(wm / 1000).toFixed(2)} × ${(hm / 1000).toFixed(2)} km · siatka ${G.gridStep(wm, hm)} m · ${I.grids.nmpt.length ? 'las z NMPT' : 'bez lasu'}`;
-    };
-    let a0 = null;
-    const at = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * cw, (e.clientY - r.top) / r.height * ch]; };
-    cv.onpointerdown = (e) => { a0 = at(e); cv.setPointerCapture(e.pointerId); };
-    cv.onpointermove = (e) => { if (!a0) return; const b = at(e); I.R = { x: Math.min(a0[0], b[0]), y: Math.min(a0[1], b[1]), w: Math.max(8, Math.abs(b[0] - a0[0])), h: Math.max(8, Math.abs(b[1] - a0[1])) }; draw(); };
-    cv.onpointerup = () => { a0 = null; };
-    draw();
+    });
+  }
+  // mapa OSM dla całego podglądu: punkty odniesienia przy wyborze obszaru, potem obiekty
+  function loadOverlay(I) {
+    I.osmState = 'loading'; I.data = null; I.fit = null;
+    G.fetchOSM(G.ovArea(I.ov)).then((d) => {
+      if (M.imp !== I) return;
+      I.data = d; I.osmState = 'ok'; I.fit = G.fitSlope(d, I.ov);
+      if (I.fit && !I.touched) I.R = Object.assign({}, I.fit);
+      const el = document.getElementById('mOsmInfo'), b = document.getElementById('mFit');
+      if (el) el.textContent = osmInfo(I); if (b) b.hidden = !I.fit; if (I.ui && I.step === 'crop') I.ui.draw();
+    }).catch(() => { if (M.imp !== I) return; I.osmState = 'err'; const el = document.getElementById('mOsmInfo'); if (el) el.textContent = osmInfo(I); });
   }
   const busy = (msg) => { M.imp.step = 'busy'; M.imp.msg = msg; rerender(); return new Promise((r) => setTimeout(r, 40)); };
 
@@ -122,7 +133,7 @@ export function createMapa({ toast, rerender, esc, log }) {
         const files = [...I.nmt.map((f) => ['nmt', f]), ...I.nmpt.map((f) => ['nmpt', f])], grids = { nmt: [], nmpt: [] };
         for (let k = 0; k < files.length; k++) { await busy(`Czytam plik ${k + 1} z ${files.length}: ${files[k][1].name}`); grids[files[k][0]].push(G.parseAsc(await files[k][1].text(), files[k][1].name)); }
         await busy('Rysuję podgląd…');
-        I.grids = grids; I.ov = G.overview(grids.nmt, 480); I.R = { x: I.ov.cw * 0.15, y: I.ov.ch * 0.15, w: I.ov.cw * 0.7, h: I.ov.ch * 0.7 }; I.step = 'crop'; rerender();
+        I.grids = grids; I.ov = G.overview(grids.nmt, 640); I.R = { x: I.ov.cw * 0.15, y: I.ov.ch * 0.15, w: I.ov.cw * 0.7, h: I.ov.ch * 0.7 }; I.touched = false; I.step = 'crop'; loadOverlay(I); rerender();
       } catch (e) { M.imp.step = 'files'; rerender(); toast(e.message); }
       return true;
     }
@@ -133,7 +144,7 @@ export function createMapa({ toast, rerender, esc, log }) {
         const t = G.buildTerrain(I.grids.nmt, I.grids.nmpt, I.name.trim() || 'Nowa góra', ov.minX + R.x * f, ov.maxY - (R.y + R.h) * f, R.w * f, R.h * f);
         const taken = new Set((await store.allMountains()).map((r) => r.id)); let id = t.id, k = 2; while (taken.has(id)) id = t.id + '-' + k++; t.id = id;
         let objs = [], msg = '';
-        if (I.osm) { await busy('Pobieram wyciągi i trasy z OpenStreetMap…'); try { const r = G.osmToObjects(await G.fetchOSM(t), t, []); objs = r.objects; msg = ' ' + r.text; } catch (e) { msg = ' OpenStreetMap nie odpowiedział.'; } }
+        if (I.osm) { await busy('Dodaję obiekty z OpenStreetMap…'); try { const r = G.osmToObjects(I.data || await G.fetchOSM(t), t, []); objs = r.objects; msg = ' ' + r.text; } catch (e) { msg = ' OpenStreetMap nie odpowiedział, później użyj Dodaj z OSM.'; } }
         await busy('Zapisuję…');
         await store.putMountain(record(t, objs));
         store.setSetting('goryUsuniete', deleted().filter((x) => x !== t.id));
@@ -144,6 +155,8 @@ export function createMapa({ toast, rerender, esc, log }) {
       } catch (e) { M.imp.step = 'crop'; rerender(); toast('Nie udało się: ' + e.message); }
       return true;
     }
+    if (a === 'm-imp-fit') { const I = M.imp; if (I && I.fit) { I.R = Object.assign({}, I.fit); if (I.ui) I.ui.draw(); } return true; }
+    if (a === 'm-osm') { addOSM(el.dataset.id); return true; }
     if (a === 'm-sync') { sync(false); return true; }
     if (a === 'm-del') { M.del = el.dataset.id; rerender(); return true; }
     if (a === 'm-del-no') { M.del = null; rerender(); return true; }
@@ -157,6 +170,18 @@ export function createMapa({ toast, rerender, esc, log }) {
     if (a === 'm-3d') { open3d(el.dataset.id); return true; }
     if (a === 'm-3d-close') { const o = document.getElementById('m3d'); if (o) o.remove(); return true; }
     return false;
+  }
+  async function addOSM(id) {   // dociągnij z OSM to, czego jeszcze nie ma (np. drogi do starej góry)
+    if (M.osmBusy) return; M.osmBusy = id; rerender();
+    try {
+      const r = await store.getMountain(id), t = G.terenFrom(r.teren), res = G.osmToObjects(await G.fetchOSM(t), t, r.objects), fresh = G.freshOSM(r.objects, res.objects);
+      if (fresh.length) {
+        r.objects = r.objects.concat(fresh); r.updatedAt = Date.now(); r.dirty = true; r.thumb = thumb(t, r.objects); await store.putMountain(r);
+        const n = {}; for (const o of fresh) n[o.t] = (n[o.t] || 0) + 1;
+        toast('Dodano: ' + [['lift', G.W.lift], ['piste', G.W.piste], ['building', G.W.building], ['road', G.W.road]].filter(([k]) => n[k]).map(([k, w]) => G.ile(n[k], w)).concat(n.label ? [n.label + ' nazw miejsc'] : []).join(', ') + '.');
+      } else toast('Z OpenStreetMap nie ma nic nowego dla tej góry.');
+      M.osmBusy = null; await load(); rerender(); if (fresh.length && gh()) sync(true);
+    } catch (e) { M.osmBusy = null; rerender(); toast('OpenStreetMap: ' + e.message); }
   }
   function open3d(id) {
     const old = document.getElementById('m3d'); if (old) old.remove();

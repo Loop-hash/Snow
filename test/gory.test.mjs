@@ -41,9 +41,29 @@ const osm = { elements: [
   { type: 'way', tags: { aerialway: 't-bar', name: 'Orczyk A' }, geometry: [ll(150, 280), ll(140, 20)] },
   { type: 'way', tags: { 'piste:type': 'downhill', 'piste:difficulty': 'intermediate' }, geometry: [ll(100, 10), ll(110, 150), ll(90, 290)] },
   { type: 'way', tags: { building: 'yes', 'building:levels': '2' }, geometry: [ll(20, 20), ll(40, 30), ll(35, 40), ll(15, 30), ll(20, 20)] },
-  { type: 'way', tags: { highway: 'path' }, geometry: [ll(0, 0), ll(10, 10)] }] };
+  { type: 'way', tags: { highway: 'path' }, geometry: [ll(0, 0), ll(10, 10)] },
+  // droga pocięta w OSM na dwa odcinki, wychodzi poza teren z obu stron
+  { type: 'way', tags: { highway: 'tertiary', name: 'Zakopiańska' }, geometry: [ll(-80, 50), ll(60, 60)] },
+  { type: 'way', tags: { highway: 'tertiary', name: 'Zakopiańska' }, geometry: [ll(60, 60), ll(150, 70), ll(320, 80)] },
+  { type: 'way', tags: { highway: 'track' }, geometry: [ll(30, 120), ll(60, 200), ll(120, 260)] },
+  { type: 'way', tags: { highway: 'service' }, geometry: [ll(300, 10), ll(400, 10)] },
+  { type: 'node', lat: ll(100, 150).lat, lon: ll(100, 150).lon, tags: { place: 'hamlet', name: 'Kowalówka' } },
+  { type: 'node', lat: ll(180, 290).lat, lon: ll(180, 290).lon, tags: { natural: 'peak', name: 'Wierch', ele: '812.4' } }] };
 const r = G.osmToObjects(osm, t, []);
-assert.equal(r.objects.length, 3, r.text);
+assert.equal(r.objects.length, 7, r.text);
+assert.match(r.text, /2 drogi\.$/);
+const roads = r.objects.filter((o) => o.t === 'road'), zak = roads.find((o) => o.name === 'Zakopiańska');
+assert.equal(roads.length, 2); assert.equal(zak.kind, 'glowna'); assert.equal(zak.w, 7);
+assert.ok(Math.abs(zak.pts[0][0]) < 0.11 && Math.abs(zak.pts[zak.pts.length - 1][0] - 200) < 0.11, 'droga przycięta do krawędzi: ' + JSON.stringify(zak.pts));
+assert.equal(zak.pts.length, 4, 'odcinki sklejone w jedną drogę');
+assert.equal(roads.find((o) => o.kind === 'polna').pts.length, 3);
+const lbl = r.objects.filter((o) => o.t === 'label').map((o) => o.text).sort(); assert.deepEqual(lbl, ['Kowalówka', '▲ Wierch 812 m']);
+assert.equal(G.freshOSM(r.objects, G.osmToObjects(osm, t, r.objects).objects).length, 0, 'drugi import nic nie dubluje');
+assert.deepEqual(G.clipRuns([[-10, 5], [5, 5], [5, -5], [8, -5], [8, 15], [30, 15]], 10, 10).map((q) => q.length), [3, 2]);
+const ov2 = { minX: t.x0, maxY: t.y0 + 300, f: 1, cw: 200, ch: 300 }, fit = G.fitSlope(osm, ov2, 10);
+assert.ok(fit && fit.y < 15 && fit.h > 270 && fit.x > 75 && fit.x < 85, 'kadr wokół stoku ' + JSON.stringify(fit));
+const calls = []; const ctx = new Proxy({}, { get: (o, k) => (k in o ? o[k] : (...a) => calls.push(k)), set: (o, k, v) => { o[k] = v; return true; } });
+G.drawOSM(ctx, osm, ov2); assert.ok(calls.filter((c) => c === 'stroke').length >= 6 && calls.includes('fillText'), 'rysowanie mapy');
 const lift = r.objects.find((o) => o.t === 'lift'); assert.equal(lift.kind, 'orczyk'); assert.ok(lift.a[1] < lift.b[1], 'dolna stacja na dole');
 const piste = r.objects.find((o) => o.t === 'piste'); assert.equal(piste.diff, 'czerwona'); assert.ok(piste.pts[0][1] > piste.pts[2][1], 'trasa od góry');
 const b = r.objects.find((o) => o.t === 'building'); assert.equal(b.h, 6); assert.ok(Math.abs(b.rot - 26.6) < 1, 'obrót budynku ' + b.rot);
