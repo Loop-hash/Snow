@@ -782,12 +782,28 @@ function importDialog() {
   const gfind = async () => {
     const q = $('gq').value.trim(); if (!q) return; const b = $('gfind'); b.disabled = true;
     try {
-      const L = await G.findPlace(q);
-      $('gplaces').innerHTML = L.length ? L.map((p, i) => `<button class="btn place" data-i="${i}"><b>${esc(p.name)}</b><small>${esc(p.label)}</small></button>`).join('') : '<p>Nic nie znalazłem.</p>';
-      $('gplaces').querySelectorAll('[data-i]').forEach((el) => { el.onclick = () => {
-        const p = L[+el.dataset.i]; let area; try { area = G.placeArea(p); } catch (x) { toast(x.message, 5000); return; }
-        gpOpen(area, $('gname2').value.trim() || p.name, $('gosm2').checked, $('gforest').checked, el);
-      }; });
+      const L = await G.findPlace(q), box = $('gplaces');
+      const open = (p, el, nm) => { let area; try { area = G.placeArea(p); } catch (x) { toast(x.message, 5000); return; } gpOpen(area, $('gname2').value.trim() || nm || p.name, $('gosm2').checked, $('gforest').checked, el); };
+      const btn = (i, b, sm, alt) => `<button class="btn place${alt ? ' alt' : ''}" data-i="${i}"><b>${esc(b)}</b><small>${esc(sm)}</small></button>`;
+      const showPlaces = () => {
+        box.innerHTML = L.length ? L.map((p, i) => btn(i, p.name, p.label)).join('') : '<p>Nic nie znalazłem.</p>';
+        box.querySelectorAll('[data-i]').forEach((el) => { el.onclick = async () => {
+          const p = L[+el.dataset.i]; if (p.type === 'winter_sports') { open(p, el); return; }
+          box.innerHTML = `<p><b>${esc(p.name)}</b>: szukam ośrodków w okolicy…</p>`;
+          let R = [], err = ''; try { R = await G.findResorts(p.lat, p.lon); } catch (x) { err = x.message; }
+          box.innerHTML = `<p><b>${esc(p.name)}</b>: ${R.length ? 'który ośrodek?' : err ? 'nie sprawdziłem ośrodków (' + esc(err) + ').' : 'w OpenStreetMap nie ma tu wyciągów.'}</p>`
+            + R.map((r, i) => btn(i, r.name, `${r.n ? G.ile(r.n, G.W.lift) + ', ' : ''}${r.km.toFixed(1).replace('.', ',')} km stąd`)).join('')
+            + (R.length > 1 ? btn('all', 'Wszystkie razem', 'Jedna duża góra ze wszystkimi ośrodkami', 1) : '') + btn('place', 'Okolica: ' + p.name, 'Sam zaznaczysz obszar', 1)
+            + '<button class="btn" id="gback">← Inne wyniki</button>';
+          $('gback').onclick = showPlaces;
+          box.querySelectorAll('[data-i]').forEach((b2) => { b2.onclick = () => {
+            const k = b2.dataset.i; if (k === 'place') return open(p, b2);
+            if (k === 'all') return open(G.unionPlace(R, p.name), b2, p.name);
+            open(Object.assign({ type: 'winter_sports' }, R[+k]), b2);
+          }; });
+        }; });
+      };
+      showPlaces();
     } catch (x) { toast(x.message, 5000); }
     b.disabled = false;
   };

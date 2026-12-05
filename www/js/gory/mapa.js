@@ -83,8 +83,19 @@ export function createMapa({ toast, rerender, esc, log }) {
       <label class="sw"><span><b>Obiekty z OpenStreetMap</b><small>Wyciągi, trasy, drogi, budynki i nazwy miejsc dla wybranego obszaru.</small></span><input type="checkbox" id="mOsm" ${I.osm ? 'checked' : ''}></label>`;
     const head = `<section class="card"><div class="row-between"><span class="h">Nowa góra</span><button class="btn ghost small" data-act="m-imp-cancel">Anuluj</button></div>${seg}`;
     if (gp) {
-      const list = I.places == null ? '' : I.places.length ? `<div class="plist">${I.places.map((p, i) => `<button class="prow" data-act="m-pick" data-i="${i}"><b>${esc(p.name)}</b><small>${esc(p.label)}</small></button>`).join('')}</div>`
-        : '<p class="dim">Nic nie znalazłem. Spróbuj samą miejscowość albo nazwę stacji narciarskiej.</p>';
+      const row = (act, i, b, sm, cls = '') => `<button class="prow ${cls}" data-act="${act}" data-i="${i}"><b>${esc(b)}</b><small>${esc(sm)}</small></button>`;
+      let list = '';
+      if (I.near) {   // ośrodki koło wybranego miejsca
+        const N = I.near, rs = Array.isArray(N.list) ? N.list : [];
+        list = `<p class="dim"><b>${esc(N.place.name)}</b>: ${N.list === 'loading' ? 'szukam ośrodków w okolicy…' : rs.length ? 'który ośrodek?' : N.err ? 'nie sprawdziłem ośrodków (' + esc(N.err) + ').' : 'w OpenStreetMap nie ma tu wyciągów.'}</p>
+          <div class="plist">${rs.map((r, i) => row('m-resort', i, r.name, `${r.n ? G.ile(r.n, G.W.lift) + ' · ' : ''}${r.km < 1 ? 'tuż obok' : r.km.toFixed(1).replace('.', ',') + ' km stąd'}`)).join('')}
+          ${rs.length > 1 ? row('m-resort', 'all', 'Wszystkie razem', 'Jedna duża góra ze wszystkimi ośrodkami. Mniej dokładna siatka, więcej danych.', 'alt') : ''}
+          ${N.list === 'loading' ? '' : row('m-resort', 'place', 'Okolica: ' + N.place.name, 'Sam zaznaczysz obszar na podglądzie.', 'alt')}</div>
+          <button class="btn ghost small" data-act="m-near-back">← Inne wyniki</button>`;
+      } else if (I.places != null) {
+        list = I.places.length ? `<div class="plist">${I.places.map((p, i) => row('m-pick', i, p.name, p.label)).join('')}</div>`
+          : '<p class="dim">Nic nie znalazłem. Spróbuj samą miejscowość albo nazwę stacji narciarskiej.</p>';
+      }
       return `${head}
       <p class="dim">Wpisz nazwę stoku, stacji albo miejscowości. Teren pobierze się sam z Geoportalu.</p>
       <form id="mFind" class="findrow"><input type="search" id="mQ" value="${esc(I.q)}" placeholder="np. Spytkowice wyciąg" enterkeyhint="search" autocomplete="off"><button class="btn lime" type="submit" ${I.searching ? 'disabled' : ''}>${I.searching ? 'Szukam…' : 'Szukaj'}</button></form>
@@ -106,12 +117,17 @@ export function createMapa({ toast, rerender, esc, log }) {
     bind('mForest', (e) => { I.forest = e.target.checked; });
     const q = document.getElementById('mQ'); if (q) q.addEventListener('input', (e) => { I.q = e.target.value; });
     const fm = document.getElementById('mFind'); if (fm) fm.addEventListener('submit', (e) => { e.preventDefault(); find(); });
-    const nm = document.getElementById('mName'); if (nm) nm.addEventListener('input', (e) => { I.name = e.target.value; });
+    const nm = document.getElementById('mName'); if (nm) nm.addEventListener('input', (e) => { I.name = e.target.value; I.autoName = false; });
     if (I.step === 'crop') drawCrop();
+  }
+  function pickArea(I, p, name) {
+    if (!I.name.trim() || I.autoName) { I.name = name || p.name; I.autoName = true; }
+    try { I.area = G.placeArea(p); } catch (e) { toast(e.message); return; }
+    preview(I);
   }
   async function find() {
     const I = M.imp; if (!I || !I.q.trim() || I.searching) return;
-    I.searching = true; rerender();
+    I.searching = true; I.near = null; rerender();
     try { I.places = await G.findPlace(I.q.trim(), { ua: true }); } catch (e) { I.places = null; toast(e.message); }
     I.searching = false; if (M.imp === I) rerender();
   }
@@ -163,7 +179,20 @@ export function createMapa({ toast, rerender, esc, log }) {
   async function act(a, el) {
     if (a === 'm-import') { M.imp = { step: 'files', src: 'gp', q: '', places: null, nmt: [], nmpt: [], name: '', osm: true, forest: true }; rerender(); return true; }
     if (a === 'm-src') { M.imp.src = el.dataset.src; rerender(); return true; }
-    if (a === 'm-pick') { const I = M.imp, p = I.places && I.places[+el.dataset.i]; if (!p) return true; if (!I.name.trim()) I.name = p.name; try { I.area = G.placeArea(p); } catch (e) { toast(e.message); return true; } preview(I); return true; }
+    if (a === 'm-pick') {
+      const I = M.imp, p = I.places && I.places[+el.dataset.i]; if (!p) return true;
+      if (p.type === 'winter_sports') { pickArea(I, p); return true; }   // to już jest ośrodek
+      const N = I.near = { place: p, list: 'loading' }; rerender();
+      try { N.list = await G.findResorts(p.lat, p.lon); } catch (e) { N.list = []; N.err = e.message; }
+      if (M.imp === I && I.near === N) rerender();
+      return true;
+    }
+    if (a === 'm-resort') {
+      const I = M.imp, N = I.near; if (!N || !Array.isArray(N.list)) return true; const k = el.dataset.i;
+      const p = k === 'place' ? N.place : k === 'all' ? G.unionPlace(N.list, N.place.name + ': wszystkie ośrodki') : Object.assign({ type: 'winter_sports' }, N.list[+k]);
+      pickArea(I, p, k === 'all' ? N.place.name : p.name); return true;
+    }
+    if (a === 'm-near-back') { M.imp.near = null; rerender(); return true; }
     if (a === 'm-imp-wider') { const I = M.imp, c = G.cropArea(I.ov, I.R); I.area = G.widerArea(I.area, c.x0 + c.w / 2, c.y0 + c.h / 2); preview(I); return true; }
     if (a === 'm-imp-cancel') { M.imp = null; rerender(); return true; }
     if (a === 'm-imp-next') {

@@ -128,18 +128,19 @@
   }
   const gridStep = (Wm, Hm, cap = 300000) => Math.max(1, Math.ceil(Math.sqrt(Wm * Hm / cap)));
   // zbuduj teren z NMT (+ las z NMPT) w prostokącie X0,Y0 (róg SW), Wm × Hm metrów
-  function buildTerrain(nmt, nmpt, name, X0, Y0, Wm, Hm) {
+  // cr: oczko siatki lasu w metrach (1 przy plikach z geoportalu, 2-3 m przy dużych obszarach z WCS)
+  function buildTerrain(nmt, nmpt, name, X0, Y0, Wm, Hm, cr = 1) {
     const st = gridStep(Wm, Hm), nx = Math.floor(Wm / st) + 1, ny = Math.floor(Hm / st) + 1, zs = sampler(nmt), z = new Float32Array(nx * ny);
     let lo = 1e9, hi = -1e9;
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const v = zs(X0 + i * st, Y0 + j * st); z[j * nx + i] = v; if (!isNaN(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }
     if (lo > hi) throw new Error('w tym obszarze nie ma danych NMT');
     for (let k = 0; k < z.length; k++) if (isNaN(z[k])) z[k] = lo;
-    const zmin = Math.floor(lo), zsc = hi - zmin > 650 ? 0.02 : 0.01, dem = new Uint16Array(nx * ny);
+    const zmin = Math.floor(lo), zsc = hi - zmin > 1300 ? 0.05 : hi - zmin > 650 ? 0.02 : 0.01, dem = new Uint16Array(nx * ny);
     for (let k = 0; k < z.length; k++) dem[k] = Math.round((z[k] - zmin) / zsc);
     let tr = [];
     if (nmpt && nmpt.length) {
-      const ss = sampler(nmpt), cw = Math.floor(Wm) + 1, chh = Math.floor(Hm) + 1, C = new Float32Array(cw * chh);
-      for (let j = 0; j < chh; j++) for (let i = 0; i < cw; i++) { const a = ss(X0 + i, Y0 + j), b = zs(X0 + i, Y0 + j); C[j * cw + i] = isNaN(a) || isNaN(b) ? 0 : clamp(a - b, 0, 45); }
+      const ss = sampler(nmpt), cw = Math.floor(Wm / cr) + 1, chh = Math.floor(Hm / cr) + 1, C = new Float32Array(cw * chh);
+      for (let j = 0; j < chh; j++) for (let i = 0; i < cw; i++) { const a = ss(X0 + i * cr, Y0 + j * cr), b = zs(X0 + i * cr, Y0 + j * cr); C[j * cw + i] = isNaN(a) || isNaN(b) ? 0 : clamp(a - b, 0, 45); }
       const Cs = new Float32Array(C.length);
       for (let j = 1; j < chh - 1; j++) for (let i = 1; i < cw - 1; i++) { let s = 0; for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) s += C[(j + dj) * cw + i + di]; Cs[j * cw + i] = s / 9; }
       const find = (r) => {
@@ -147,15 +148,16 @@
         for (let j = r; j < chh - r; j++) for (let i = r; i < cw - r; i++) {
           const v = Cs[j * cw + i]; if (v < 4) continue; let mx = true;
           for (let dj = -r; dj <= r && mx; dj++) for (let di = -r; di <= r; di++) if (Cs[(j + dj) * cw + i + di] > v) { mx = false; break; }
-          if (mx) out.push(i, j, Math.max(v, C[j * cw + i]));
+          if (mx) out.push(i * cr, j * cr, Math.max(v, C[j * cw + i]));
         }
         return out;
       };
-      let rad = 2; tr = find(rad); while (tr.length / 3 > 40000 && rad < 6) tr = find(++rad);
+      const cells = (m) => Math.max(1, Math.round(m / cr));   // promień szukania czubków drzew: 2-6 m
+      let rad = 2; tr = find(cells(rad)); while (tr.length / 3 > 40000 && rad < 6) tr = find(cells(++rad));
     }
-    const trees = new Uint16Array(tr.length);
-    for (let k = 0; k < tr.length; k += 3) { trees[k] = Math.round(tr[k] * 10); trees[k + 1] = Math.round(tr[k + 1] * 10); trees[k + 2] = Math.round(tr[k + 2] * 100); }
-    return finish({ id: slug(name), name, x0: Math.round(X0), y0: Math.round(Y0), step: st, nx, ny, zmin, zs: zsc, ts: 0.1, th: 0.01, dem, trees, created: new Date().toISOString() });
+    const ts = Math.max(0.1, Math.ceil(Math.max(Wm, Hm) / 6500 * 10) / 10), trees = new Uint16Array(tr.length);   // Uint16: do 65535 × ts metrów
+    for (let k = 0; k < tr.length; k += 3) { trees[k] = Math.round(tr[k] / ts); trees[k + 1] = Math.round(tr[k + 1] / ts); trees[k + 2] = Math.round(tr[k + 2] * 100); }
+    return finish({ id: slug(name), name, x0: Math.round(X0), y0: Math.round(Y0), step: st, nx, ny, zmin, zs: zsc, ts, th: 0.01, dem, trees, created: new Date().toISOString() });
   }
 
   // ---------- OpenStreetMap ----------
@@ -432,7 +434,7 @@
     if (p.bb) {
       const c = [[p.bb[2], p.bb[0]], [p.bb[3], p.bb[0]], [p.bb[2], p.bb[1]], [p.bb[3], p.bb[1]]].map(([lo, la]) => GEO.fwd(lo, la));
       const bw = Math.max(...c.map((v) => v[0])) - Math.min(...c.map((v) => v[0])), bh = Math.max(...c.map((v) => v[1])) - Math.min(...c.map((v) => v[1]));
-      if (Math.max(bw, bh) > 500 && Math.max(bw, bh) < 9000) { w = Math.max(2500, bw + 1000); h = Math.max(2500, bh + 1000); x = (Math.max(...c.map((v) => v[0])) + Math.min(...c.map((v) => v[0]))) / 2; y = (Math.max(...c.map((v) => v[1])) + Math.min(...c.map((v) => v[1]))) / 2; }
+      if (Math.max(bw, bh) > 300 && Math.max(bw, bh) < 11000) { w = Math.max(2500, bw + 1000); h = Math.max(2500, bh + 1000); x = (Math.max(...c.map((v) => v[0])) + Math.min(...c.map((v) => v[0]))) / 2; y = (Math.max(...c.map((v) => v[1])) + Math.min(...c.map((v) => v[1]))) / 2; }
     }
     return { x0: Math.round(x - w / 2), y0: Math.round(y - h / 2), w: Math.round(w), h: Math.round(h) };
   }
@@ -450,8 +452,50 @@
       catch (e) { say('Las się nie pobrał: ' + e.message); nmpt = []; }
     }
     say('Liczę teren i las…'); await sleep(30);
-    return buildTerrain(nmt, nmpt, name, a.x0, a.y0, a.w, a.h);
+    return buildTerrain(nmt, nmpt, name, a.x0, a.y0, a.w, a.h, nmpt.length ? P.rP : 1);
   }
+  // ośrodki narciarskie w okolicy punktu: nazwane obszary narciarskie z OSM i skupiska wyciągów, które do żadnego nie należą
+  async function findResorts(lat, lon, R = 8000) {
+    const q = `[out:json][timeout:25];\n(\n  way["landuse"="winter_sports"](around:${R},${lat},${lon});\n  relation["landuse"="winter_sports"](around:${R},${lat},${lon});\n  relation["site"="piste"](around:${R},${lat},${lon});\n  way["aerialway"~"^(chair_lift|drag_lift|t-bar|j-bar|platter|rope_tow|gondola|cable_car|mixed_lift|magic_carpet)$"](around:${R},${lat},${lon});\n);\nout tags bb;`;
+    let d = null, last = null;
+    for (const url of OVERPASS) {
+      try { const r = await fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }); if (r.ok) { d = await r.json(); break; } last = new Error('OpenStreetMap odpowiedział ' + r.status); }
+      catch (e) { last = new Error('brak połączenia z OpenStreetMap'); }
+    }
+    if (!d) throw last;
+    return resortsFrom(d, lat, lon);
+  }
+  function resortsFrom(d, lat, lon) {
+    const bbOf = (b) => [b.minlat, b.maxlat, b.minlon, b.maxlon], km = (la, lo) => Math.hypot((la - lat) * 111.2, (lo - lon) * 111.2 * Math.cos(lat * Math.PI / 180));
+    const grow = (b, m) => { const dl = m / 111200, dn = dl / Math.cos(b[0] * Math.PI / 180); return [b[0] - dl, b[1] + dl, b[2] - dn, b[3] + dn]; };
+    const inside = (b, la, lo) => la >= b[0] && la <= b[1] && lo >= b[2] && lo <= b[3], over = (a, b) => a[0] <= b[1] && b[0] <= a[1] && a[2] <= b[3] && b[2] <= a[3];
+    const areas = [], lifts = [];
+    for (const el of d.elements || []) {
+      if (!el.bounds) continue; const t = el.tags || {}, b = bbOf(el.bounds);
+      if (t.aerialway) lifts.push({ b, name: t.name || '' });
+      else if (t.name && (t.landuse === 'winter_sports' || t.site === 'piste')) {
+        const same = areas.find((a) => a.name === t.name); if (same) same.bb = [Math.min(same.bb[0], b[0]), Math.max(same.bb[1], b[1]), Math.min(same.bb[2], b[2]), Math.max(same.bb[3], b[3])]; else areas.push({ name: t.name, bb: b, n: 0, kind: 'resort' });
+      }
+    }
+    const loose = [];
+    for (const l of lifts) {
+      const c = [(l.b[0] + l.b[1]) / 2, (l.b[2] + l.b[3]) / 2], a = areas.find((x) => inside(grow(x.bb, 200), c[0], c[1]));
+      if (a) a.n++; else loose.push(l);
+    }
+    const groups = [];   // skupiska luźnych wyciągów (do 400 m od siebie)
+    for (const l of loose) {
+      const hit = groups.filter((g) => over(grow(g.bb, 400), l.b));
+      const g = hit[0] || { bb: l.b.slice(), lifts: [], kind: 'lifts' }; if (!hit[0]) groups.push(g);
+      for (const h of hit.slice(1)) { g.lifts.push(...h.lifts); g.bb = [Math.min(g.bb[0], h.bb[0]), Math.max(g.bb[1], h.bb[1]), Math.min(g.bb[2], h.bb[2]), Math.max(g.bb[3], h.bb[3])]; groups.splice(groups.indexOf(h), 1); }
+      g.lifts.push(l); g.bb = [Math.min(g.bb[0], l.b[0]), Math.max(g.bb[1], l.b[1]), Math.min(g.bb[2], l.b[2]), Math.max(g.bb[3], l.b[3])];
+    }
+    const out = areas.concat(groups.map((g) => { const nm = g.lifts.map((l) => l.name).filter(Boolean); return { kind: 'lifts', bb: g.bb, n: g.lifts.length, name: nm.length ? nm[0] + (g.lifts.length > 1 ? ` i ${g.lifts.length - 1} inn${g.lifts.length === 2 ? 'y' : 'e'}` : '') : 'Wyciągi bez nazwy' }; }));
+    for (const r of out) { r.lat = (r.bb[0] + r.bb[1]) / 2; r.lon = (r.bb[2] + r.bb[3]) / 2; r.km = km(r.lat, r.lon); }
+    return out.filter((r) => r.kind === 'resort' || r.n > 0).sort((a, b) => (b.n - a.n) || (a.km - b.km));
+  }
+  // jeden obszar obejmujący kilka ośrodków
+  const unionPlace = (list, name) => { const bb = [Math.min(...list.map((r) => r.bb[0])), Math.max(...list.map((r) => r.bb[1])), Math.min(...list.map((r) => r.bb[2])), Math.max(...list.map((r) => r.bb[3]))];
+    return { name, bb, lat: (bb[0] + bb[1]) / 2, lon: (bb[2] + bb[3]) / 2, type: 'winter_sports' }; };
 
   // wybór obszaru na podglądzie: przeciągnięcie poza ramką rysuje nową, wewnątrz ją przesuwa.
   // st = { R, data (OSM), touched }; draw() rysuje od nowa (np. gdy dojdą dane z OSM)
@@ -547,6 +591,6 @@
   const objectsDoc = (t, objects, updatedAt, by) => ({ v: 1, id: t.id, name: t.name, objects, updatedAt: updatedAt || Date.now(), by: by || 'snow' });
 
   const api = { clamp, ile, W, slug, uid, b64ToBuf, bufToB64, utf8ToB64, b64ToUtf8, GEO, hAt, finish, terenToJSON, terenFrom, packJSON, packFrom,
-    parseAsc, sampler, extent, overview, gridStep, buildTerrain, LIFT, ROAD, roadKind, bboxWGS, overpassQuery, ovArea, fetchOSM, projOSM, clipRuns, joinLines, osmToObjects, freshOSM, drawOSM, fitSlope, cropUI, gpGrids, gpPlan, gpPreview, gpBuild, findPlace, placeArea, widerArea, cropArea, GitHub, objectsDoc };
+    parseAsc, sampler, extent, overview, gridStep, buildTerrain, LIFT, ROAD, roadKind, bboxWGS, overpassQuery, ovArea, fetchOSM, projOSM, clipRuns, joinLines, osmToObjects, freshOSM, drawOSM, fitSlope, cropUI, gpGrids, gpPlan, gpPreview, gpBuild, findPlace, placeArea, widerArea, cropArea, findResorts, resortsFrom, unionPlace, GitHub, objectsDoc };
   (typeof window !== 'undefined' ? window : globalThis).SnowGory = api;
 })();

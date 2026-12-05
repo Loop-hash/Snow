@@ -111,3 +111,29 @@ console.log('gory: OK', { drzew: nT, krok: t.step });
   const a2 = G.placeArea({ lat: 49.567, lon: 19.79 }); assert.equal(a2.w, 5000);
   console.log('geoportal: OK', { kafelki: grids.length, maxBlad: +worst.toFixed(3), drzew: t.trees.length / 3 });
 }
+
+// ---------- ośrodki w okolicy ----------
+{
+  const B = (s, n, w, e) => ({ minlat: s, maxlat: n, minlon: w, maxlon: e }), L = (la, lo, name) => ({ type: 'way', tags: { aerialway: 'chair_lift', name }, bounds: B(la, la + 0.004, lo, lo + 0.002) });
+  const d = { elements: [
+    { type: 'relation', tags: { landuse: 'winter_sports', name: 'Szczyrk Mountain Resort' }, bounds: B(49.68, 49.72, 19.00, 19.05) },
+    { type: 'way', tags: { landuse: 'winter_sports', name: 'Szczyrk Mountain Resort' }, bounds: B(49.69, 49.725, 19.01, 19.04) },
+    { type: 'way', tags: { landuse: 'winter_sports', name: 'Beskid Sport Arena' }, bounds: B(49.70, 49.71, 19.08, 19.10) },
+    L(49.69, 19.01, 'Skrzyczne'), L(49.70, 19.02, 'Hala Skrzyczeńska'), L(49.695, 19.03, ''), L(49.71, 19.035, 'Golgota'), L(49.715, 19.02, 'Czyrna'),
+    L(49.702, 19.085, 'BSA 1'), L(49.704, 19.09, 'BSA 2'),
+    L(49.66, 19.12, 'Orczyk Zielony'), L(49.661, 19.123, ''),
+    L(49.75, 18.95, '')] };
+  const R = G.resortsFrom(d, 49.70, 19.04);
+  assert.deepEqual(R.map((r) => [r.name, r.n]), [['Szczyrk Mountain Resort', 5], ['Beskid Sport Arena', 2], ['Orczyk Zielony i 1 inny', 2], ['Wyciągi bez nazwy', 1]]);
+  assert.ok(R[0].bb[1] >= 49.725 && R[0].bb[0] <= 49.68, 'obszar SMR z relacji i drogi razem');
+  const u = G.unionPlace(R.slice(0, 2), 'Szczyrk: wszystkie'), a = G.placeArea(u);
+  assert.ok(a.w > 7000 && a.w < 10000, 'obszar dla dwóch ośrodków ' + JSON.stringify(a));
+  // duży obszar: drzewa w oczku 3 m i skala ts > 0.1 dla ponad 6,5 km
+  const Wm = 7000, Hm = 300, g1 = { nc: 702, nr: 32, cs: 10, x0: 0, y0: 0, data: new Float32Array(702 * 32).fill(500) }, g2 = { nc: 2335, nr: 102, cs: 3, x0: 0, y0: 0, data: new Float32Array(2335 * 102) };
+  for (let r = 0; r < 102; r++) for (let c = 0; c < 2335; c++) g2.data[r * 2335 + c] = 500 + ((Math.round(c / 3) + Math.round(r / 3)) % 3 === 0 ? 15 : 0);
+  const big = G.buildTerrain([g1], [g2], 'Duża', 0, 0, Wm, Hm, 3);
+  assert.ok(big.ts >= 0.2, 'ts ' + big.ts);
+  let mx = 0; for (let k = 0; k < big.trees.length; k += 3) mx = Math.max(mx, big.trees[k] * big.ts);
+  assert.ok(mx > 6600 && mx <= Wm, 'drzewa aż do końca obszaru: ' + mx);
+  console.log('ośrodki: OK', R.length, 'drzew na 7 km:', big.trees.length / 3);
+}

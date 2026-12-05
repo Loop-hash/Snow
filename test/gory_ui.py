@@ -90,6 +90,15 @@ def nominatim(route):
         {'name': 'Spytkowice', 'display_name': 'Spytkowice, powiat nowotarski', 'lat': str(CEN[1] - 0.01), 'lon': str(CEN[0]), 'type': 'village'}]))
 def overpass(route):
     OSM_HOSTS.append(route.request.url.split('/')[2])
+    if 'out%20tags%20bb' in (route.request.post_data or '') or 'out tags bb' in (route.request.post_data or ''):   # ośrodki w okolicy
+        els = []
+        for e in OVERPASS['elements']:
+            if e['tags'].get('aerialway'):
+                la = [g['lat'] for g in e['geometry']]; lo = [g['lon'] for g in e['geometry']]
+                els.append({'type': 'way', 'tags': e['tags'], 'bounds': {'minlat': min(la), 'maxlat': max(la), 'minlon': min(lo), 'maxlon': max(lo)}})
+        a, b = ll(120, 20), ll(300, 620); els.append({'type': 'way', 'tags': {'landuse': 'winter_sports', 'name': 'Stok Testowy'}, 'bounds': {'minlat': a['lat'], 'maxlat': b['lat'], 'minlon': a['lon'], 'maxlon': b['lon']}})
+        c = ll(1500, 300); els.append({'type': 'way', 'tags': {'aerialway': 't-bar', 'name': 'Wyciąg Daleki'}, 'bounds': {'minlat': c['lat'], 'maxlat': c['lat'] + 0.003, 'minlon': c['lon'], 'maxlon': c['lon'] + 0.001}})
+        return route.fulfill(status=200, headers={'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*'}, body=json.dumps({'elements': els}))
     if OSM_FAIL[0] > 0:
         OSM_FAIL[0] -= 1; return route.fulfill(status=429, headers={'Access-Control-Allow-Origin': '*'}, body='rate_limited')
     route.fulfill(status=200, headers={'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*'}, body=json.dumps(OVERPASS))
@@ -128,7 +137,10 @@ try:
         print('lista:', app.locator('.mtn').first.inner_text().replace('\n', ' | ')); app.screenshot(path=OUT + '/a5_lista.png')
         print('GitHub po imporcie:', sorted(FILES), COMMITS)
         app.click('[data-act=m-import]'); app.fill('#mQ', 'Spytkowice wyciąg'); app.press('#mQ', 'Enter'); app.wait_for_selector('.prow', timeout=10000)
-        app.screenshot(path=OUT + '/g1_szukaj.png'); app.click('.prow >> nth=0')
+        app.screenshot(path=OUT + '/g1_szukaj.png'); app.click('.prow >> nth=1')
+        app.wait_for_function("/który ośrodek/.test(document.body.innerText)", timeout=15000); app.wait_for_timeout(200)
+        print('ośrodki:', [x.replace('\n', ' | ') for x in app.locator('.prow').all_inner_texts()]); app.screenshot(path=OUT + '/g1b_osrodki.png')
+        app.click('.prow >> nth=0')
         app.wait_for_selector('#mCrop', timeout=30000); app.wait_for_function("!/Pobieram/.test(document.getElementById('mOsmInfo').textContent)", timeout=30000); app.wait_for_timeout(300)
         print('geoportal podgląd:', GP_CALLS[:3], '|', app.locator('#mCropInfo').inner_text()); app.screenshot(path=OUT + '/g2_kadr.png')
         app.click('[data-act=m-imp-build]'); app.wait_for_function("document.querySelectorAll('.mtn').length >= 2", timeout=90000); app.wait_for_timeout(1500)
@@ -152,7 +164,8 @@ try:
         ed.click('#imp'); ed.set_input_files('#fnmt', OUT + '/nmt.asc'); ed.set_input_files('#fnmpt', OUT + '/nmpt.asc'); ed.fill('#gname', 'Druga'); ed.click('#goasc')
         ed.wait_for_selector('#cropc', timeout=30000); ed.wait_for_function("!/Pobieram/.test(document.getElementById('cosm').textContent)", timeout=15000); ed.wait_for_timeout(300)
         print('edytor kadr:', ed.locator('#cosm').inner_text()); ed.screenshot(path=OUT + '/e4_kadr.png'); ed.click('[data-close]')
-        ed.click('#imp'); ed.fill('#gq', 'Spytkowice'); ed.click('#gfind'); ed.wait_for_selector('.btn.place', timeout=10000); ed.click('.btn.place >> nth=0')
+        ed.click('#imp'); ed.fill('#gq', 'Spytkowice'); ed.click('#gfind'); ed.wait_for_selector('.btn.place', timeout=10000); ed.click('.btn.place >> nth=1')
+        ed.wait_for_function("/który ośrodek/.test(document.getElementById('gplaces').innerText)", timeout=15000); print('edytor ośrodki:', ed.locator('#gplaces').inner_text().replace('\n', ' | ')); ed.click('.btn.place >> nth=0')
         ed.wait_for_selector('#cropc', timeout=30000); ed.wait_for_timeout(1500); print('edytor geoportal:', ed.locator('#cinfo').inner_text()); ed.screenshot(path=OUT + '/e5_gp.png'); ed.click('[data-close]')
         ed.click('#gory'); ed.wait_for_timeout(800); ed.screenshot(path=OUT + '/e3_gory.png')
         # apka pobiera zmiany
