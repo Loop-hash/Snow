@@ -1402,7 +1402,12 @@ async function doUpdate() {
         if (t) t.textContent = `Pobieram… ${Math.round(e.pct || 0)}%`;
       } else if (e.type === 'status' && e.message) {
         const t = $('#updText');
-        if (t) t.textContent = e.message;
+        if (/INSTALL_FAILED|not allowed/i.test(e.message)) {   // zwykle Play Protect: cicha instalacja zablokowana
+          updating = false;
+          render();
+          const t2 = $('#updText');
+          if (t2) t2.innerHTML = `Android nie pozwolił zainstalować w tle (${esc(e.message.split(':')[0])}). Pobierz Snow.apk ze strony wydania i zainstaluj ręcznie; dane w apce zostaną. <a href="${RELEASE_PAGE}" target="_blank" rel="noopener">Strona wydania</a>`;
+        } else if (t) t.textContent = e.message;
       }
     });
     if (res === 'need-permission') {

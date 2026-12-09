@@ -43,7 +43,7 @@ jobs:
 
       - name: Numer wersji i paczka ze stroną
         run: |
-          NATIVE=$(git ls-files android package.json package-lock.json capacitor.config.json | sort | xargs sha256sum | sha256sum | cut -c1-12)
+          NATIVE=$( (git ls-files android package-lock.json capacitor.config.json | sort | xargs sha256sum; node -e "const p=require('./package.json');console.log(JSON.stringify([p.dependencies,p.devDependencies]))") | sha256sum | cut -c1-12)
           printf '{"build": %s, "sha": "%s", "date": "%s", "native": "%s"}\n' "$GITHUB_RUN_NUMBER" "${GITHUB_SHA::7}" "$(date -u +%Y-%m-%dT%H:%MZ)" "$NATIVE" > www/build.json
           cat www/build.json
           echo "NATIVE=$NATIVE" >> "$GITHUB_ENV"
