@@ -207,3 +207,16 @@ a { color: var(--toe); }
 .lapbar { width: 84px; height: 8px; border-radius: 99px; background: var(--card2); overflow: hidden; flex: none; }
 .lapbar i { display: block; height: 100%; background: var(--toe); border-radius: 99px; }
 .set .h2 { display: block; font-weight: 700; font-size: 14px; margin-top: 4px; }
+
+/* max przeciążenie: co na tobie stoi */
+.peak { display: flex; gap: 14px; align-items: flex-end; }
+.peak .pk-txt { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.peak .pk-txt p { margin: 8px 0 4px; }
+.pk-pic { display: flex; flex-direction: column; align-items: center; flex: none; }
+.pk-stack { display: flex; flex-direction: column-reverse; align-items: center; line-height: 1; }
+.pk-o { font-size: 30px; margin-bottom: -4px; }
+.pk-more { font-weight: 800; color: var(--lime, #D4F56A); margin-bottom: 4px; }
+@media (prefers-reduced-motion: no-preference) {
+  .pk-o { animation: pkdrop .45s cubic-bezier(.3, 1.5, .5, 1) both; }
+  @keyframes pkdrop { from { transform: translateY(-40px); opacity: 0; } to { transform: none; opacity: 1; } }
+}

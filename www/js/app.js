@@ -1,7 +1,7 @@
 // Snow — apka do trackera na deskę (i łyżwy). Ekrany: Dzień, Zjazd / Jazda, Mapa, Ustawienia.
 import {
   resolveTs, dayKey, daySummary, fmtNum, fmtDur, fmtClock, fmtDate, plural, runTip, coachRunText, coachJumpText,
-  skateSummary, skateTip, coachSkateText, coachLapText, SRC_TXT, SK_STRIDE, skSpeed,
+  skateSummary, skateTip, coachSkateText, coachLapText, SRC_TXT, SK_STRIDE, skSpeed, gLoad, dayPeakG,
 } from './logic.js';
 import * as store from './store.js';
 import { SnowLink, hasBle } from './ble.js';
@@ -39,6 +39,7 @@ const settings = {
   rawMin: store.getSetting('rawMin', 25),
   skLap: store.getSetting('skLap', 0),            // długość kółka na lodowisku [m], 0 = nie wiem
   coachLaps: store.getSetting('coachLaps', false),
+  kg: store.getSetting('kg', 0),                  // twoja masa [kg] do "co na tobie stoi", 0 = nie podano (70)
 };
 function skOpts() {
   const c = store.getSetting('skStride', null);
@@ -345,6 +346,7 @@ async function loadDay() {
   const [reps, pts, days] = await Promise.all([store.reportsOfDay(S.day), store.gpsOfDay(S.day), store.allDays()]);
   S.sum = daySummary(reps, pts);
   S.sk = skateSummary(reps, pts, skOpts());
+  S.peak = dayPeakG(reps);
   S.days = days;
   if (S.sk.strideCal) {           // długość kroku z kółek / GPS: przyda się w hali bez znanego kółka
     const L = Math.round(S.sk.strideCal * 100) / 100;
@@ -535,6 +537,7 @@ function dayView() {
       </section>`;
   }
   if (hasSk && !skate) html += skateDay(k, today);
+  if (S.peak && S.peak.g >= 1.3) html += peakCard(S.peak, today);
   const others = S.days.filter((dd) => dd !== S.day);
   if (others.length || !today) {
     html += `<section class="card list"><span class="h">Inne dni</span><div class="days">
@@ -543,6 +546,30 @@ function dayView() {
     </div></section>`;
   }
   return html;
+}
+
+// ---------- przeciążenie dnia: co na tobie stoi ----------
+function peakCard(p, today) {
+  const kg = settings.kg || 70;
+  const L = gLoad(p.g, kg);
+  const n = Math.min(L.n, 6);
+  const stack = L.obj ? Array.from({ length: n }, (_, i) =>
+    `<span class="pk-o" style="animation-delay:${(i * 0.18).toFixed(2)}s">${L.obj.e}</span>`).join('') : '';
+  const t = L.extra >= 1000 ? `${fmtNum(L.extra / 1000, 1)} t` : `${Math.round(L.extra)} kg`;
+  return `<section class="card peak">
+      <div class="pk-txt">
+        <span class="h">${today ? 'Max przeciążenie dziś' : 'Max przeciążenie dnia'}</span>
+        <span class="huge">${fmtNum(p.g, p.g >= 10 ? 1 : 2)} g</span>
+        <span class="dim">${esc(p.src)}${p.tsr ? ' · ' + fmtClock(p.tsr) : ''}</span>
+        <p>Nogi czuły to tak, jakby stało na tobie <b>${esc(L.label)}</b>${L.obj ? ` (ok. ${t})` : ''}.</p>
+        <small class="dim">Szczyt zmierzony na desce, trwał ułamek sekundy; ciało dostaje mniej.${settings.kg ? '' : ' Przyjąłem 70 kg, swoją wagę ustawisz w Ustawieniach.'}</small>
+      </div>
+      <div class="pk-pic" aria-hidden="true">
+        <div class="pk-stack">${stack}${L.n > 6 ? `<span class="pk-more">×${L.n}</span>` : ''}</div>
+        <svg viewBox="0 0 40 70" width="44" height="77"><circle cx="20" cy="9" r="7" fill="none" stroke="#D4F56A" stroke-width="3"/>
+          <path d="M20 16v26M20 42l-9 24M20 42l9 24M6 22l14 4 14-4" fill="none" stroke="#D4F56A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </div>
+    </section>`;
 }
 
 // ---------- łyżwy: dzień ----------
@@ -832,6 +859,8 @@ function settingsView() {
       <label class="sw"><span><b>Trasa GPS</b><small>Prędkość, dystans i mapa. Działa w tle, z powiadomieniem.</small></span><input type="checkbox" data-act="gps" ${settings.gps ? 'checked' : ''}></label>
       <label class="sw"><span><b>Trener w słuchawkach</b><small>Podsumowanie po każdym zjeździe i po skoku.</small></span><input type="checkbox" data-act="coach" ${settings.coach ? 'checked' : ''}></label>
       <div class="btns"><button class="btn ghost" data-act="coach-test">Test głosu</button></div>
+      <div class="findrow"><span class="dim">Twoja waga</span><input type="number" id="kgIn" inputmode="numeric" min="25" max="200" value="${settings.kg || ''}" placeholder="70"><span class="dim">kg</span><button class="btn" data-act="kg-set">Zapisz</button></div>
+      <p class="dim">Do karty „Max przeciążenie”: ile musiałoby na tobie stać, żeby nogi czuły to samo.</p>
     </section>
     ${ghCard()}
     <section class="card set">
@@ -990,6 +1019,13 @@ async function onAct(el) {
     const ok = await link.send(el.dataset.cmd);
     if (!ok) toast('Snow nie jest połączony');
     return;
+  }
+  if (a === 'kg-set') {
+    const v = Math.round(Number(($('#kgIn') || {}).value || 0));
+    if (!(v >= 25 && v <= 200)) return toast('Podaj wagę od 25 do 200 kg');
+    settings.kg = v;
+    store.setSetting('kg', v);
+    return toast(`Waga: ${v} kg`);
   }
   if (a === 'raw-start') {
     const m = Math.max(1, Math.min(120, Number($('#rawMin').value) || 25));

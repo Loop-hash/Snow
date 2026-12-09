@@ -343,3 +343,41 @@ export function coachLapText(lap, lapM) {
   }
   return t;
 }
+
+// ---------- przeciążenie dnia: "co na tobie stoi" ----------
+// Dodatkowy ciężar przy n g to (n - 1) × twoja masa: tyle musiałoby na tobie stać, żeby nogi czuły to samo.
+export const LOADS = [
+  { kg: 8, e: '🎒', f: ['plecak', 'plecaki', 'plecaków'] },
+  { kg: 30, e: '🐕', f: ['pies', 'psy', 'psów'] },
+  { kg: 70, e: '🧍', f: ['człowiek', 'osoby', 'osób'] },
+  { kg: 200, e: '🏍️', f: ['motocykl', 'motocykle', 'motocykli'] },
+  { kg: 350, e: '🐻', f: ['niedźwiedź', 'niedźwiedzie', 'niedźwiedzi'] },
+  { kg: 500, e: '🐴', f: ['koń', 'konie', 'koni'] },
+  { kg: 700, e: '🐄', f: ['krowa', 'krowy', 'krów'] },
+  { kg: 1300, e: '🚗', f: ['samochód', 'samochody', 'samochodów'] },
+  { kg: 2300, e: '🦏', f: ['nosorożec', 'nosorożce', 'nosorożców'] },
+  { kg: 5000, e: '🐘', f: ['słoń', 'słonie', 'słoni'] },
+  { kg: 12000, e: '🚌', f: ['autobus', 'autobusy', 'autobusów'] },
+  { kg: 100000, e: '🐋', f: ['płetwal błękitny', 'płetwale błękitne', 'płetwali błękitnych'] },
+];
+
+export function gLoad(g, kg = 70) {
+  const extra = Math.max(0, (g - 1) * kg);
+  if (extra < LOADS[0].kg * 0.5) return { extra, n: 0, obj: null, label: 'nic, zwykłe stanie' };
+  let obj = LOADS[0];
+  for (const o of LOADS) if (o.kg <= extra * 1.15) obj = o;
+  const n = Math.max(1, Math.round(extra / obj.kg));
+  return { extra, n, obj, label: `${n} ${plural(n, obj.f)}` };
+}
+
+// Najwyższe przeciążenie dnia i skąd: skręt / szczyt w zjeździe, lądowanie, wywrotka, upadek na łyżwach
+export function dayPeakG(reports) {
+  let best = null;
+  const take = (g, src, r) => { if (g > 0 && (!best || g > best.g)) best = { g, src, key: r.key, tsr: r.tsr }; };
+  for (const r of reports) {
+    if (r.t === 'run') take(r.gmax || 0, 'w zjeździe', r);
+    else if (r.t === 'jump') take(r.imp || 0, 'przy lądowaniu skoku', r);
+    else if (r.t === 'crash') take(r.imp || 0, 'przy wywrotce', r);
+  }
+  return best;
+}
