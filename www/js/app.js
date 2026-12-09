@@ -3,7 +3,7 @@ import {
   resolveTs, dayKey, daySummary, fmtNum, fmtDur, fmtClock, fmtDate, plural, runTip, coachRunText, coachJumpText,
   skateSummary, skateTip, coachSkateText, coachLapText, SRC_TXT, SK_STRIDE, skSpeed, gLoad, dayPeakG, isImported,
 } from './logic.js';
-import { parseFile, findRuns, runReport, freshRuns } from './importer.js';
+import { parseFile, findRuns, runReport, freshRuns, describe } from './importer.js';
 import * as store from './store.js';
 import { SnowLink, hasBle } from './ble.js';
 import { GpsLogger } from './gps.js';
@@ -905,7 +905,11 @@ async function importFile(file) {
   impBusy(true);
   const { pts, approx } = await parseFile(file.name, await file.arrayBuffer(), file.lastModified);
   const runs = findRuns(pts);
-  if (!runs.length) throw new Error('nie znalazłem w pliku zjazdu (min. 150 m jazdy i 25 m w dół stoku).');
+  if (!runs.length) {
+    const d = describe(pts);
+    log('Import bez zjazdów: ' + d);
+    throw new Error(`nie znalazłem zjazdu. W pliku: ${d}.`);
+  }
   const d0 = dayKey(runs[0].t0);
   const d1 = dayKey(runs[runs.length - 1].t0);
   let have = [];

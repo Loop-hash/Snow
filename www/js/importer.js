@@ -108,6 +108,20 @@ function vert(pts) {
   return { alt, vz, hasAlt };
 }
 
+// co jest w śladzie (gdy nie wyszedł żaden zjazd)
+export function describe(pts) {
+  if (!pts.length) return 'brak punktów';
+  const dur = (pts[pts.length - 1].t - pts[0].t) / 1000;
+  const al = pts.map((p) => p.alt).filter((x) => x != null);
+  let vmax = 0;
+  let mov = 0;
+  for (const p of pts) { if (p.spd > vmax && p.spd < 40) vmax = p.spd; if (p.spd >= MOVE) mov++; }
+  const acc = pts.map((p) => p.acc).filter((x) => x != null).sort((a, b) => a - b);
+  return `${pts.length} punktów, ${Math.round(dur / 60)} min, v max ${Math.round(vmax * 3.6)} km/h, w ruchu ${Math.round(100 * mov / pts.length)}%`
+    + (al.length ? `, wysokość ${Math.round(Math.min(...al))}–${Math.round(Math.max(...al))} m` : ', bez wysokości')
+    + (acc.length ? `, dokładność ~${Math.round(acc[acc.length >> 1])} m` : '');
+}
+
 // punkty -> zjazdy [{t0, t1, dur, dist, drop, vmax}]
 export function findRuns(pts) {
   const P = pts.filter((p) => p.acc == null || p.acc <= 60).slice().sort((a, b) => a.t - b.t);
@@ -119,7 +133,7 @@ export function findRuns(pts) {
   const pieces = [];
   let pc = null;
   for (let i = 0; i < P.length; i++) {
-    if (!mv(i)) continue;
+    if (!mv(i) || vz[i] >= UP) continue;   // jedzie i nie wjeżdża (pojedyncze skoki wysokości sklei GAP niżej)
     if (pc && P[i].t - P[pc.b].t <= 10000) pc.b = i;
     else { pc = { a: i, b: i }; pieces.push(pc); }
   }
@@ -128,6 +142,14 @@ export function findRuns(pts) {
     const dur = (P[q.b].t - P[q.a].t) / 1000;
     const up = (alt[q.b] ?? 0) - (alt[q.a] ?? 0);
     if (up > 8 && dur > 0 && up / dur > 0.25) return true;
+    // końcówka wyciągu: tuż przed kawałkiem wysokość rosła, a sam kawałek nie schodzi w dół
+    let k0 = q.a;
+    while (k0 > 0 && P[q.a].t - P[k0 - 1].t <= 30000) k0--;
+    if (alt[k0] != null && alt[q.a] != null && alt[q.a] - alt[k0] > 10 && up > -3) return true;
+    // początek wyciągu: zaraz po kawałku wysokość rośnie
+    let k1 = q.b;
+    while (k1 < P.length - 1 && P[k1 + 1].t - P[q.b].t <= 30000) k1++;
+    if (alt[k1] != null && alt[q.b] != null && alt[k1] - alt[q.b] > 10 && up > -3) return true;
     let n = 0;
     for (let k = q.a; k <= q.b; k++) if (vz[k] >= UP) n++;
     return n > 0.6 * (q.b - q.a + 1);
@@ -146,6 +168,12 @@ export function findRuns(pts) {
       for (let k = s.a; k <= s.b; k++) if (mv(k) && alt[k] != null && (alt[hi] == null || alt[k] > alt[hi])) hi = k;
       let lo = hi;
       for (let k = hi; k <= s.b; k++) if (mv(k) && alt[k] != null && alt[k] < alt[lo]) lo = k;
+      // szczyt: ostatni punkt ruchu jeszcze na wysokości szczytu (koniec wyciągu i zjazd mają prawie tę samą wysokość)
+      const top = alt[hi];
+      for (let k = hi; k < lo; k++) if (mv(k) && alt[k] != null && alt[k] >= top - 4) hi = k;
+      // dół: pierwszy punkt ruchu prawie na najniższej wysokości (dalej to dojazd po płaskim)
+      const bot = alt[lo];
+      for (let k = hi; k <= lo; k++) if (mv(k) && alt[k] != null && alt[k] <= bot + 3) { lo = k; break; }
       s.a = hi;
       s.b = Math.max(hi, lo);
     }
