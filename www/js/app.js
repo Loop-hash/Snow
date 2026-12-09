@@ -587,7 +587,7 @@ function dayView() {
         <section class="card center">
           <span class="h small left">Prędkość</span>
           <span class="big">${s.vmax ? Math.round(s.vmax) + ' km/h' : '–'}</span>
-          <span class="dim">max dziś${s.crashes ? ` · ${s.crashes} ${plural(s.crashes, ['wywrotka', 'wywrotki', 'wywrotek'])}` : ''}</span>
+          <span class="dim">${today ? 'max dziś' : 'max dnia'}${s.crashes ? ` · ${s.crashes} ${plural(s.crashes, ['wywrotka', 'wywrotki', 'wywrotek'])}` : ''}</span>
         </section>
       </div>
       <section class="card list">
@@ -1346,12 +1346,18 @@ async function boot() {
   }
   render();
   rdb.backfill().then((n) => { if (n) { log(`Trasy: przypisano ${n} starych zjazdów`); render(); } }).catch((e) => log('Trasy: ' + e.message));
+  let lastToday = dayKey(Date.now());
   setInterval(() => {
     const today = dayKey(Date.now());
     if (S.view === 'day') updateLive();
-    if (S.day !== today && S.view === 'day' && !S.sum?.count) {   // po północy przeskocz na nowy dzień
-      S.day = today;
-      loadDay().then(render);
+    // po północy przeskocz na nowy dzień, ale tylko jeśli oglądasz właśnie ten, który się skończył
+    // (wcześniej przeskakiwało z każdego starego dnia bez zjazdów)
+    if (today !== lastToday) {
+      if (S.day === lastToday && S.view === 'day' && !S.sum?.count) {
+        S.day = today;
+        loadDay().then(render);
+      }
+      lastToday = today;
     }
   }, 1000);
   await link.init();
