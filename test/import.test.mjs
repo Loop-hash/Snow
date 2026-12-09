@@ -74,4 +74,21 @@ assert.ok(Math.abs(res.pts[0].t - pts[0].t) < 2000, 'czas z daty zapisu pliku');
 assert.equal(findRuns(res.pts).length, 2, 'phyphox CSV: dwa zjazdy');
 await assert.rejects(parseFile('x.csv', new TextEncoder().encode('a,b\n1,2').buffer, 0), /szerokością/);
 
+// trudny ślad: skok wysokości z GPS o +25 m w połowie zjazdu i 70 s bez GPS w dolnej części - dalej jeden zjazd
+{
+  const hard = [];
+  let tt = Date.UTC(2026, 11, 12, 12, 0, 0); let yy = 0; let zz = 900;
+  const step = (n, vy, vz, f) => { for (let i = 0; i < n; i++) { yy += vy; zz += vz; tt += 1000; const p = { t: tt, lat: LAT0 + yy / ky, lon: LON0, alt: zz, spd: null }; if (!f || f(i, p)) hard.push(p); } };
+  step(300, 2.4, 0.95);
+  step(60, 0, 0);
+  step(60, -7, -2.6, (i, p) => { if (i > 20 && i < 36) p.alt += 25; return true; });
+  step(70, -7, -2.6, () => false);
+  step(40, -7, -2.6);
+  step(60, 0, 0);
+  const hr = findRuns(fillSpeedHard(hard));
+  assert.equal(hr.length, 1, 'jeden zjazd mimo szumu i dziury: ' + JSON.stringify(hr));
+  assert.ok(hr[0].dur > 160, 'zjazd do samego dołu: ' + hr[0].dur);
+}
+function fillSpeedHard(p) { return parseTrack(`<gpx><trk><trkseg>${p.map((q) => `<trkpt lat="${q.lat}" lon="${q.lon}"><ele>${q.alt}</ele><time>${new Date(q.t).toISOString()}</time></trkpt>`).join('')}</trkseg></trk></gpx>`); }
+
 console.log('import: ok');

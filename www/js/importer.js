@@ -77,7 +77,7 @@ export function fillSpeed(pts) {
 }
 
 const MOVE = 2.5;      // m/s (9 km/h): szybciej niż marsz z deską
-const UP = 0.35;       // m/s w górę: wyciąg, nie zjazd
+const UP = 0.5;        // m/s w górę (średnio z ±20 s): wyciąg, nie zjazd. Wysokość z GPS szumi, więc z zapasem
 const GAP = 180000;    // postój albo dziura w GPS do 3 min nie dzieli zjazdu, jeśli w międzyczasie nie było wyciągu
 const MIN_DUR = 20;    // s
 const MIN_DIST = 150;  // m
@@ -100,8 +100,8 @@ function vert(pts) {
   for (let i = 0; i < n; i++) {
     let a = i;
     let b = i;
-    while (a > 0 && pts[i].t - pts[a - 1].t <= 10000) a--;
-    while (b < n - 1 && pts[b + 1].t - pts[i].t <= 10000) b++;
+    while (a > 0 && pts[i].t - pts[a - 1].t <= 20000) a--;
+    while (b < n - 1 && pts[b + 1].t - pts[i].t <= 20000) b++;
     const dt = (pts[b].t - pts[a].t) / 1000;
     vz[i] = dt > 2 && alt[a] != null && alt[b] != null ? (alt[b] - alt[a]) / dt : 0;
   }
@@ -114,16 +114,41 @@ export function findRuns(pts) {
   if (P.length < 5) return [];
   if (P.some((p) => p.spd == null)) fillSpeed(P);
   const { alt, vz, hasAlt } = vert(P);
+  // kawałki ciągłego ruchu; kawałek, na którym wyraźnie rośnie wysokość, to wyciąg
+  const mv = (i) => P[i].spd >= MOVE && P[i].spd < 40;
+  const pieces = [];
+  let pc = null;
+  for (let i = 0; i < P.length; i++) {
+    if (!mv(i)) continue;
+    if (pc && P[i].t - P[pc.b].t <= 10000) pc.b = i;
+    else { pc = { a: i, b: i }; pieces.push(pc); }
+  }
+  const lift = (q) => {
+    if (!hasAlt) return false;
+    const dur = (P[q.b].t - P[q.a].t) / 1000;
+    const up = (alt[q.b] ?? 0) - (alt[q.a] ?? 0);
+    if (up > 8 && dur > 0 && up / dur > 0.25) return true;
+    let n = 0;
+    for (let k = q.a; k <= q.b; k++) if (vz[k] >= UP) n++;
+    return n > 0.6 * (q.b - q.a + 1);
+  };
   const segs = [];
   let cur = null;
-  for (let i = 0; i < P.length; i++) {
-    const down = P[i].spd >= MOVE && P[i].spd < 40 && vz[i] < UP;
-    if (!down) continue;
-    if (cur && P[i].t - P[cur.b].t <= GAP && !climbedBetween(P, alt, cur.b, i)) cur.b = i;
-    else { cur = { a: i, b: i }; segs.push(cur); }
+  for (const q of pieces) {
+    if (lift(q)) { cur = null; continue; }
+    if (cur && P[q.a].t - P[cur.b].t <= GAP && !climbedBetween(P, alt, cur.b, q.a)) cur.b = q.b;
+    else { cur = { a: q.a, b: q.b }; segs.push(cur); }
   }
   const out = [];
   for (const s of segs) {
+    if (hasAlt) {   // zjazd zaczyna się na najwyższym punkcie, kończy na najniższym (bez końcówki wyciągu)
+      let hi = s.a;
+      for (let k = s.a; k <= s.b; k++) if (mv(k) && alt[k] != null && (alt[hi] == null || alt[k] > alt[hi])) hi = k;
+      let lo = hi;
+      for (let k = hi; k <= s.b; k++) if (mv(k) && alt[k] != null && alt[k] < alt[lo]) lo = k;
+      s.a = hi;
+      s.b = Math.max(hi, lo);
+    }
     const t0 = P[s.a].t;
     const t1 = P[s.b].t;
     const dur = (t1 - t0) / 1000;
@@ -147,7 +172,7 @@ function climbedBetween(P, alt, a, b) {
   if (alt[a] == null) return false;
   let hi = alt[a];
   for (let k = a + 1; k <= b; k++) if (alt[k] != null && alt[k] > hi) hi = alt[k];
-  return hi - alt[a] > 15;
+  return hi - alt[a] > 30;   // wyciąg to dziesiątki metrów w górę; mniej to szum wysokości z GPS
 }
 
 // zjazd z GPS jako raport w formacie raportów ze Snowa (bez danych z deski)

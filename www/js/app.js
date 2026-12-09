@@ -910,6 +910,13 @@ async function importFile(file) {
   const d1 = dayKey(runs[runs.length - 1].t0);
   let have = [];
   for (const d of new Set([d0, d1])) have = have.concat(await store.reportsOfDay(d));
+  // wcześniej zaimportowane zjazdy z tego samego czasu zastępujemy nowymi (np. lepiej pocięte po poprawce)
+  const old = have.filter((e) => e.t === 'run' && e.src === 'gpx' && runs.some((r) => Math.min(e.tsr + (e.dur || 0) * 1000, r.t1) > Math.max(e.tsr, r.t0)));
+  if (old.length) {
+    await store.deleteReports(old.map((e) => e.key));
+    rdb.removeRuns(old.map((e) => e.key));
+    have = have.filter((e) => !old.includes(e));
+  }
   const fresh = freshRuns(runs, have);
   if (!fresh.length) { impBusy(false); toast('Te zjazdy już są w apce.'); return; }
   // punkty GPS tylko z samych zjazdów; gdzie telefon nagrywał już sam, zostaje jego ślad
@@ -926,7 +933,7 @@ async function importFile(file) {
   await loadDay();
   const n = fresh.length;
   log(`Import ${file.name}: ${n} ${plural(n, ['zjazd', 'zjazdy', 'zjazdów'])} (${days.join(', ')})`);
-  toast(`Dodano ${n} ${plural(n, ['zjazd', 'zjazdy', 'zjazdów'])}${runs.length > n ? `, ${runs.length - n} już było` : ''}${approx ? '. Godziny przybliżone: w pliku nie było czasu startu, liczę od zapisu pliku' : ''}`);
+  toast(`${old.length ? 'Zaimportowano od nowa: ' : 'Dodano '}${n} ${plural(n, ['zjazd', 'zjazdy', 'zjazdów'])}${runs.length > n ? `, ${runs.length - n} już było` : ''}${approx ? '. Godziny przybliżone: w pliku nie było czasu startu, liczę od zapisu pliku' : ''}`);
   go('day');
 }
 async function importFromGps() {
