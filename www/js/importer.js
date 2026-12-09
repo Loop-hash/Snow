@@ -90,11 +90,29 @@ function vert(pts) {
   const alt = new Array(n).fill(null);
   const vz = new Array(n).fill(0);
   if (!hasAlt) return { alt, vz, hasAlt };
+  // wysokość z GPS potrafi skoczyć o kilkadziesiąt metrów w sekundę (np. +39 m przy 11 m w poziomie).
+  // Takie skoki wycinamy: zostawiamy tylko zmiany, jakie da się przejechać (w pionie najwyżej ~80% drogi w poziomie).
+  const raw = new Array(n).fill(null);
+  let z = null;
+  let prev = null;
+  for (let i = 0; i < n; i++) {
+    const a0 = pts[i].alt;
+    if (a0 == null) continue;
+    if (prev == null) z = a0;
+    else {
+      const dz = a0 - pts[prev].alt;
+      const d = haversine(pts[prev], pts[i]);
+      const dt = (pts[i].t - pts[prev].t) / 1000;
+      if (Math.abs(dz) <= Math.max(5, 0.8 * d, 1.5 * dt)) z += dz;
+    }
+    raw[i] = z;
+    prev = i;
+  }
   for (let i = 0; i < n; i++) {
     let s = 0;
     let c = 0;
-    for (let k = i; k >= 0 && pts[i].t - pts[k].t <= 10000; k--) if (pts[k].alt != null) { s += pts[k].alt; c++; }
-    for (let k = i + 1; k < n && pts[k].t - pts[i].t <= 10000; k++) if (pts[k].alt != null) { s += pts[k].alt; c++; }
+    for (let k = i; k >= 0 && pts[i].t - pts[k].t <= 10000; k--) if (raw[k] != null) { s += raw[k]; c++; }
+    for (let k = i + 1; k < n && pts[k].t - pts[i].t <= 10000; k++) if (raw[k] != null) { s += raw[k]; c++; }
     alt[i] = c ? s / c : null;
   }
   for (let i = 0; i < n; i++) {
@@ -163,20 +181,6 @@ export function findRuns(pts) {
   }
   const out = [];
   for (const s of segs) {
-    if (hasAlt) {   // zjazd zaczyna się na najwyższym punkcie, kończy na najniższym (bez końcówki wyciągu)
-      let hi = s.a;
-      for (let k = s.a; k <= s.b; k++) if (mv(k) && alt[k] != null && (alt[hi] == null || alt[k] > alt[hi])) hi = k;
-      let lo = hi;
-      for (let k = hi; k <= s.b; k++) if (mv(k) && alt[k] != null && alt[k] < alt[lo]) lo = k;
-      // szczyt: ostatni punkt ruchu jeszcze na wysokości szczytu (koniec wyciągu i zjazd mają prawie tę samą wysokość)
-      const top = alt[hi];
-      for (let k = hi; k < lo; k++) if (mv(k) && alt[k] != null && alt[k] >= top - 4) hi = k;
-      // dół: pierwszy punkt ruchu prawie na najniższej wysokości (dalej to dojazd po płaskim)
-      const bot = alt[lo];
-      for (let k = hi; k <= lo; k++) if (mv(k) && alt[k] != null && alt[k] <= bot + 3) { lo = k; break; }
-      s.a = hi;
-      s.b = Math.max(hi, lo);
-    }
     const t0 = P[s.a].t;
     const t1 = P[s.b].t;
     const dur = (t1 - t0) / 1000;

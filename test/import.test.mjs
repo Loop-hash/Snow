@@ -81,10 +81,10 @@ await assert.rejects(parseFile('x.csv', new TextEncoder().encode('a,b\n1,2').buf
   const step = (n, vy, vz, f) => { for (let i = 0; i < n; i++) { yy += vy; zz += vz; tt += 1000; const p = { t: tt, lat: LAT0 + yy / ky, lon: LON0, alt: zz, spd: null }; if (!f || f(i, p)) hard.push(p); } };
   step(300, 2.4, 0.95);
   step(60, 0, 0);
-  step(60, -7, -2.6, (i, p) => { if (i > 20 && i < 36) p.alt += 25; return true; });
+  step(60, -7, -2.6, (i, p) => { if (i > 20 && i < 36) p.alt += 25; if (i >= 45) p.alt += 39; return true; });   // chwilowy skok i trwały uskok (jak w prawdziwym pliku z phyphoxa)
   step(70, -7, -2.6, () => false);
-  step(40, -7, -2.6);
-  step(60, 0, 0);
+  step(40, -7, -2.6, (i, p) => { p.alt += 39 + 20 + i * 0.8; return true; });   // na dole wysokość z GPS jeszcze rośnie, choć jedziesz w dół
+  step(60, 0, 0, (i, p) => { p.alt += 100; return true; });
   const hr = findRuns(fillSpeedHard(hard));
   assert.equal(hr.length, 1, 'jeden zjazd mimo szumu i dziury: ' + JSON.stringify(hr));
   assert.ok(hr[0].dur > 160, 'zjazd do samego dołu: ' + hr[0].dur);
