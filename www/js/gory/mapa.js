@@ -265,9 +265,9 @@ export function createMapa({ toast, rerender, esc, log }) {
       M.osmBusy = null; await load(); rerender(); if (fresh.length && gh()) sync(true);
     } catch (e) { M.osmBusy = null; rerender(); toast('OpenStreetMap: ' + e.message); }
   }
-  function open3d(id) {
+  function open3d(id, run) {
     const old = document.getElementById('m3d'); if (old) old.remove();
-    document.body.insertAdjacentHTML('beforeend', `<div id="m3d" class="m3d"><iframe title="Góra w 3D" src="edytor/index.html?view=${encodeURIComponent(id)}&embed=1"></iframe><button class="m3d-x" data-act="m-3d-close" aria-label="Zamknij podgląd 3D"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M15 18l-6-6 6-6"/></svg></button></div>`);
+    document.body.insertAdjacentHTML('beforeend', `<div id="m3d" class="m3d"><iframe title="Góra w 3D" src="edytor/index.html?view=${encodeURIComponent(id)}&embed=1${run ? '&run=' + encodeURIComponent(run) : ''}"></iframe><button class="m3d-x" data-act="m-3d-close" aria-label="Zamknij podgląd 3D"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M15 18l-6-6 6-6"/></svg></button></div>`);
   }
 
   // ---------- synchronizacja z GitHubem ----------
@@ -313,5 +313,20 @@ export function createMapa({ toast, rerender, esc, log }) {
     if (!M.list) { await load(); rerender(); }
     if (gh() && !M.imp && Date.now() - M.sync.at > 60000) sync(true);
   }
-  return { view, afterRender, act, sync, load, enter };
+  // góra, na której leżą te punkty (większość z nich w obrębie terenu)
+  async function mountainAt(pts) {
+    const P = (pts || []).filter((p) => p && p.lat != null && p.lon != null);
+    if (!P.length) return null;
+    const step = Math.max(1, Math.floor(P.length / 40)), xy = [];
+    for (let i = 0; i < P.length; i += step) xy.push(G.GEO.fwd(P[i].lon, P[i].lat));
+    let best = null, bestN = 0;
+    for (const r of await store.allMountains()) {
+      const j = r.teren; if (!j) continue;
+      const w = (j.nx - 1) * j.step, h = (j.ny - 1) * j.step;
+      const n = xy.filter(([x, y]) => x >= j.x0 && y >= j.y0 && x <= j.x0 + w && y <= j.y0 + h).length;
+      if (n > bestN) { bestN = n; best = { id: r.id, name: r.name || j.name }; }
+    }
+    return bestN >= xy.length * 0.5 ? best : null;
+  }
+  return { view, afterRender, act, sync, load, enter, mountainAt, open3d };
 }

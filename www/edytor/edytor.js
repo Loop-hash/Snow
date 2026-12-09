@@ -12,7 +12,7 @@ let toastT = 0;
 function toast(msg, ms = 2800) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(() => (t.style.display = 'none'), ms); }
 
 const G = window.SnowGory, GEO = G.GEO;
-const QS = new URLSearchParams(location.search), VIEW = QS.get('view'), EMBED = QS.has('embed');
+const QS = new URLSearchParams(location.search), VIEW = QS.get('view'), EMBED = QS.has('embed'), RUN = QS.get('run');
 
 // ---------- katalog obiektów ----------
 const LIFT = {
@@ -712,7 +712,7 @@ function appRuns(t) {   // podgląd w apce: zjazdy i GPS z pamięci telefonu, ty
         const t0 = Math.min(...runs.map((x) => x.tsr)) - 5000, t1 = Math.max(...runs.map((x) => x.tsr + (x.dur || 0) * 1000)) + 5000;
         const g = d.transaction('gps').objectStore('gps').getAll(IDBKeyRange.bound(t0, t1));
         g.onerror = () => res([]);
-        g.onsuccess = () => { try { res(G.runsOnMountain(t, runs, g.result || [])); } catch (e) { res([]); } };
+        g.onsuccess = () => { try { const all = G.runsOnMountain(t, runs, g.result || []), one = all.filter((x) => x.key === RUN); res(RUN && one.length ? one : all); } catch (e) { res([]); } };
       };
     };
   });

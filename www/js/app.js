@@ -1,8 +1,9 @@
 // Snow — apka do trackera na deskę (i łyżwy). Ekrany: Dzień, Zjazd / Jazda, Mapa, Ustawienia.
 import {
   resolveTs, dayKey, daySummary, fmtNum, fmtDur, fmtClock, fmtDate, plural, runTip, coachRunText, coachJumpText,
-  skateSummary, skateTip, coachSkateText, coachLapText, SRC_TXT, SK_STRIDE, skSpeed, gLoad, dayPeakG,
+  skateSummary, skateTip, coachSkateText, coachLapText, SRC_TXT, SK_STRIDE, skSpeed, gLoad, dayPeakG, isImported,
 } from './logic.js';
+import { parseTrack, findRuns, runReport, freshRuns } from './importer.js';
 import * as store from './store.js';
 import { SnowLink, hasBle } from './ble.js';
 import { GpsLogger } from './gps.js';
@@ -554,11 +555,11 @@ function dayView() {
             <span style="color:#D4F56A">${km >= 0.1 ? fmtNum(km, 1) + ' km' : '– km'}</span>
             <span style="color:#FF6F6F">${fmtDur(s.rideS)}</span>
           </div>
-          <span class="dim">${s.turns} ${plural(s.turns, ['skręt', 'skręty', 'skrętów'])} · ${s.toe} palce · ${s.heel} pięta</span>
+          <span class="dim">${s.imu ? `${s.turns} ${plural(s.turns, ['skręt', 'skręty', 'skrętów'])} · ${s.toe} palce · ${s.heel} pięta` : 'zjazdy z samego GPS, bez Snowa na desce'}</span>
         </div>
-        ${ch.carveDial(s.carvePct)}
+        ${s.imu ? ch.carveDial(s.carvePct) : ''}
       </section>
-      <section class="card">
+      ${s.imu ? `<section class="card">
         <div class="row-end">
           <div class="col"><span class="big">${s.balance > 0 ? '+' : ''}${s.balance}°</span><span class="dim2">balans krawędzi</span></div>
           <div class="pair"><span style="color:#FF6F6F">pięta ${Math.round(s.avgH)}°</span><span style="color:#8EC9F5">palce ${Math.round(s.avgT)}°</span></div>
@@ -576,7 +577,7 @@ function dayView() {
           <div class="mini2"><div><small>max kąt</small><b>${s.record ? `zjazd ${s.record.run}` : '–'}</b></div>
           <div><small>max g</small><b>${s.gmax ? fmtNum(s.gmax, 1) + ' g' : '–'}</b></div></div>
         </section>
-      </div>
+      </div>` : ''}
       <div class="grid2">
         <section class="card center">
           <span class="h small left">Lot</span>
@@ -592,13 +593,18 @@ function dayView() {
       </div>
       <section class="card list">
         <span class="h">Zjazdy</span>
-        ${s.runs.slice().reverse().map((r) => `<button class="run-row" data-act="open-run" data-no="${r.no}">
+        ${s.runs.slice().reverse().map((r) => (isImported(r) ? `<button class="run-row" data-act="open-run" data-no="${r.no}">
+          <span class="no">${r.no}</span>
+          <span class="rr"><b>${fmtClock(r.tsr)} · ${fmtDur(r.dur)}</b><small>${r.dist > 50 ? fmtNum(r.dist / 1000, 2) + ' km' : ''}${r.drop ? ` · ${Math.round(r.drop)} m w dół` : ''}${r.vmax ? ` · ${Math.round(r.vmax)} km/h` : ''}</small></span>
+          <span class="tags"><i class="gps-tag">GPS</i></span>
+        </button>` : `<button class="run-row" data-act="open-run" data-no="${r.no}">
           <span class="no">${r.no}</span>
           <span class="rr"><b>${fmtClock(r.tsr)} · ${fmtDur(r.dur)}</b><small>${r.turns} ${plural(r.turns, ['skręt', 'skręty', 'skrętów'])} · ${r.carve}% ciętych${r.vmax ? ` · ${Math.round(r.vmax)} km/h` : ''}${r.jumps ? ` · ${r.jumps} ✈` : ''}</small></span>
           <span class="tags"><i style="color:#8EC9F5">${r.maxT}°</i><i style="color:#FF6F6F">${r.maxH}°</i></span>
-        </button>`).join('')}
+        </button>`)).join('')}
       </section>`;
   }
+  if (!skate) html += '<div class="btns end"><button class="btn small" data-act="imp-open">Importuj zjazd</button></div>';
   if (hasSk && !skate) html += skateDay(k, today);
   if (S.peak && S.peak.g >= 1.3) html += peakCard(S.peak, today);
   const others = S.days.filter((dd) => dd !== S.day);
@@ -767,17 +773,34 @@ function runView() {
   const side = (r.maxT || 0) >= (r.maxH || 0) ? 'T' : 'H';
   const prev = s.runs[r.no - 2];
   const next = s.runs[r.no];
+  const gpsOnly = isImported(r);
+  const on3d = r.dist > 50 ? '<button class="btn wide" data-act="run-3d">Pokaż zjazd na górze 3D</button>' : '';
+  const body = gpsOnly ? `<section class="card imp">
+      <span class="h">Zjazd z samego GPS</span>
+      <div class="imp-big"><span class="huge">${r.vmax ? Math.round(r.vmax) : '–'}</span><span class="dim2">km/h max</span></div>
+      <p class="dim">${r.src === 'gps' ? 'Wycięty ze śladu GPS telefonu' : `Z pliku ${esc(r.file || 'GPX')}`}. Kąty krawędzi, skręty, przeciążenia i skoki mierzy tylko Snow na desce, więc ich tu nie ma.</p>
+    </section>
+    <div class="grid3">
+      <div class="card stat"><small>czas</small><b>${fmtDur(r.dur)}</b></div>
+      <div class="card stat"><small>dystans</small><b>${r.dist > 50 ? fmtNum(r.dist / 1000, 2) + ' km' : '–'}</b></div>
+      <div class="card stat"><small>w pionie</small><b>${r.drop ? Math.round(r.drop) + ' m' : '–'}</b></div>
+      <div class="card stat"><small>średnio</small><b>${r.dist > 50 && r.dur ? Math.round(r.dist / r.dur * 3.6) + ' km/h' : '–'}</b></div>
+      <div class="card stat"><small>nachylenie</small><b>${r.drop && r.dist > 50 ? Math.round(Math.atan2(r.drop, r.dist) * 180 / Math.PI) + '°' : '–'}</b></div>
+      <div class="card stat"><small>start</small><b>${fmtClock(r.tsr)}</b></div>
+    </div>
+    ${on3d}
+    ${routeSection(r)}` : null;
   return `<header class="top">
       <div class="top-l">
         <button class="sq" data-act="go" data-view="day" aria-label="Wróć do dnia"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M15 18l-6-6 6-6"/></svg></button>
-        <div><span class="sub">${fmtClock(r.tsr)} · ${r.turns} ${plural(r.turns, ['skręt', 'skręty', 'skrętów'])}</span><h1>Zjazd ${r.no}</h1></div>
+        <div><span class="sub">${fmtClock(r.tsr)} · ${gpsOnly ? 'tylko GPS' : `${r.turns} ${plural(r.turns, ['skręt', 'skręty', 'skrętów'])}`}</span><h1>Zjazd ${r.no}</h1></div>
       </div>
       <div class="navpair">
         <button class="sq" data-act="run-step" data-key="${prev ? prev.key : ''}" ${prev ? '' : 'disabled'} aria-label="Poprzedni zjazd"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M15 18l-6-6 6-6"/></svg></button>
         <button class="sq" data-act="run-step" data-key="${next ? next.key : ''}" ${next ? '' : 'disabled'} aria-label="Następny zjazd"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M9 6l6 6-6 6"/></svg></button>
       </div>
     </header>
-    <section class="card hero">
+    ${body !== null ? body : `<section class="card hero">
       ${ch.boardSection(best, side)}
       <div class="col">
         <span class="huge">${best}°</span>
@@ -800,8 +823,9 @@ function runView() {
       <div class="card stat"><small>cięte</small><b>${r.carve}%</b></div>
       <div class="card stat"><small>dystans</small><b>${r.dist > 50 ? fmtNum(r.dist / 1000, 2) + ' km' : '–'}</b></div>
     </div>
+    ${on3d}
     ${routeSection(r)}
-    <section class="card tip"><span class="h">Wskazówka</span><p>${esc(runTip(r))}</p></section>
+    <section class="card tip"><span class="h">Wskazówka</span><p>${esc(runTip(r))}</p></section>`}
     <div class="btns end">${S.delRun === r.key
       ? `<span class="dim">Usunąć zjazd ${r.no} razem z jego skokami?</span><button class="btn red" data-act="run-del-yes">Usuń</button><button class="btn ghost" data-act="run-del-no">Nie</button>`
       : '<button class="btn small ghost" data-act="run-del">Usuń ten zjazd…</button>'}</div>`;
@@ -843,6 +867,78 @@ function routeSection(r) {
         ${ch.ghostChart(cmp, rdb.routeLen(rt))}
         <p class="dim">${end < 0 ? `Szybciej o ${fmtNum(-end, 1)} s` : end > 0 ? `Wolniej o ${fmtNum(end, 1)} s` : 'Równo'} niż ${sel[1]} (${fmtSec(other.time)}, ${esc(other.day.slice(8))}.${esc(other.day.slice(5, 7))}). Zielone to odcinki, na których zyskiwałeś.</p>` : ''}
     </section>`;
+}
+
+// ---------- import zjazdów nagranych samym telefonem ----------
+function gpsCandidates() {   // zjazdy w śladzie GPS tego dnia, których jeszcze nie ma w apce
+  if (!S.pts || S.pts.length < 30) return [];
+  const have = S.sum ? S.sum.runs : [];
+  return freshRuns(findRuns(S.pts.filter((p) => p.src !== 'gpx')), have);
+}
+function importSheet() {
+  document.querySelectorAll('.sheet').forEach((x) => x.remove());
+  const n = gpsCandidates().length;
+  const box = document.createElement('div');
+  box.className = 'sheet';
+  box.innerHTML = `<div class="sheet-in"><b>Importuj zjazd</b>
+    <p class="dim">Plik GPX, KML albo TCX z apki, która nagrywała jazdę (Slopes, Strava, Ski Tracks, zegarek…). Sam znajdę w nim zjazdy i pominę wyciągi i postoje. Z GPS będą prędkość, trasa, rekordy tras i widok na górze 3D. Kątów i skrętów nie będzie, to mierzy tylko Snow.</p>
+    <label class="btn lime fpick-btn" id="impPick">Wybierz plik<input type="file" id="impFile"></label>
+    ${n ? `<button class="btn" data-act="imp-gps">Ze śladu GPS z tego dnia: ${n} ${plural(n, ['zjazd', 'zjazdy', 'zjazdów'])}</button>` : ''}
+    <div class="btns"><button class="btn ghost" data-act="imp-close">Anuluj</button></div></div>`;
+  document.body.appendChild(box);
+}
+function impBusy(on) {
+  const b = $('#impPick');
+  if (b) { b.classList.toggle('busy', on); b.firstChild.textContent = on ? 'Czytam plik…' : 'Wybierz plik'; }
+}
+async function saveImported(runs, src, name) {
+  const days = new Set();
+  for (const r of runs) {
+    const rep = await store.putReport({ ...runReport(r, src, name), rx: Date.now() });
+    days.add(rep.day);
+  }
+  for (const day of [...days].sort()) {   // trasy i rekordy dla każdego dnia z importu
+    const reps = (await store.reportsOfDay(day)).filter((x) => x.t === 'run').sort((a, b) => a.tsr - b.tsr);
+    routeEvents(rdb.indexRuns(reps, await store.gpsOfDay(day), day));
+  }
+  return [...days].sort();
+}
+async function importFile(file) {
+  impBusy(true);
+  const pts = parseTrack(await file.text());
+  const runs = findRuns(pts);
+  if (!runs.length) throw new Error('nie znalazłem w pliku zjazdu (min. 150 m jazdy i 25 m w dół stoku).');
+  const d0 = dayKey(runs[0].t0);
+  const d1 = dayKey(runs[runs.length - 1].t0);
+  let have = [];
+  for (const d of new Set([d0, d1])) have = have.concat(await store.reportsOfDay(d));
+  const fresh = freshRuns(runs, have);
+  if (!fresh.length) { impBusy(false); toast('Te zjazdy już są w apce.'); return; }
+  // punkty GPS tylko z samych zjazdów; gdzie telefon nagrywał już sam, zostaje jego ślad
+  const add = [];
+  for (const r of fresh) {
+    const own = (await store.gpsRange(r.t0 - 10000, r.t1 + 10000)).filter((p) => p.src !== 'gpx');
+    if (own.length > r.dur * 0.3) continue;
+    for (const p of pts) if (p.t >= r.t0 - 5000 && p.t <= r.t1 + 5000) add.push({ t: p.t, lat: p.lat, lon: p.lon, alt: p.alt, spd: p.spd, src: 'gpx' });
+  }
+  await store.addGps(add);
+  const days = await saveImported(fresh, 'gpx', file.name);
+  document.querySelectorAll('.sheet').forEach((x) => x.remove());
+  S.day = days[days.length - 1];
+  await loadDay();
+  const n = fresh.length;
+  log(`Import ${file.name}: ${n} ${plural(n, ['zjazd', 'zjazdy', 'zjazdów'])} (${days.join(', ')})`);
+  toast(`Dodano ${n} ${plural(n, ['zjazd', 'zjazdy', 'zjazdów'])}${runs.length > n ? `, ${runs.length - n} już było` : ''}`);
+  go('day');
+}
+async function importFromGps() {
+  const runs = gpsCandidates();
+  document.querySelectorAll('.sheet').forEach((x) => x.remove());
+  if (!runs.length) return;
+  await saveImported(runs, 'gps', null);
+  await loadDay();
+  toast(`Dodano ${runs.length} ${plural(runs.length, ['zjazd', 'zjazdy', 'zjazdów'])} ze śladu GPS`);
+  go('day');
 }
 
 function routesView() {
@@ -1063,6 +1159,18 @@ async function onAct(el) {
   }
   if (a === 'open-sk') { S.skKey = el.dataset.key; return go('skate'); }
   if (a === 'routes') { S.routeId = null; return go('routes'); }
+  if (a === 'run-3d') {
+    const r = S.sum && S.sum.runs.find((x) => x.key === S.runKey);
+    if (!r) return undefined;
+    const pts = (S.pts || []).filter((p) => p.t >= r.tsr && p.t <= r.tsr + (r.dur || 0) * 1000);
+    const m = await mapa.mountainAt(pts);
+    if (!m) { toast('Nie masz jeszcze góry, na której leży ten zjazd. Dodaj ją w zakładce Mapa: Importuj górę.'); return undefined; }
+    mapa.open3d(m.id, r.key);
+    return undefined;
+  }
+  if (a === 'imp-open') return importSheet();
+  if (a === 'imp-close') { document.querySelectorAll('.sheet').forEach((x) => x.remove()); return undefined; }
+  if (a === 'imp-gps') return importFromGps();
   if (a === 'route-open') { S.routeId = el.dataset.id; return render(); }
   if (a === 'route-close') { S.routeId = null; return render(); }
   if (a === 'cmp') { S.cmpWith = el.dataset.v; return render(); }
@@ -1331,6 +1439,7 @@ async function boot() {
   document.addEventListener('change', (ev) => {
     const el = ev.target;
     if (el.matches('input[type=checkbox][data-act]')) onToggle(el).catch((e) => toast(e.message || String(e)));
+    if (el.id === 'impFile' && el.files && el.files[0]) importFile(el.files[0]).catch((e) => { impBusy(false); toast('Import: ' + (e.message || e)); });
   });
   document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
     const v = b.dataset.view;

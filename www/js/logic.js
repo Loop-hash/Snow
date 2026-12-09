@@ -128,6 +128,9 @@ export function gpsStats(points, t0, t1) {
   return { vmax, dist, drop: altMax > altMin ? altMax - altMin : 0 };
 }
 
+// zjazd zaimportowany z samego GPS (plik z innej apki albo ślad z telefonu bez Snowa): bez danych z deski
+export const isImported = (r) => r.src === 'gpx' || r.src === 'gps';
+
 // ---------- podsumowanie dnia ----------
 // reports: raporty z dnia (z polem tsr = czas rzeczywisty), gps: punkty z dnia
 export function daySummary(reports, gps = []) {
@@ -137,7 +140,7 @@ export function daySummary(reports, gps = []) {
   const out = {
     runs: [], count: runs.length, rideS: 0, dist: 0, turns: 0, toe: 0, heel: 0, carved: 0,
     maxT: 0, maxH: 0, record: null, gmax: 0, vmax: 0, air: 0, jumps: jumps.length, crashes: crashes.length,
-    carvePct: 0, balance: 0, symmetry: 0, avgT: 0, avgH: 0,
+    carvePct: 0, balance: 0, symmetry: 0, avgT: 0, avgH: 0, imu: 0,
   };
   let sumT = 0; let nT = 0; let sumH = 0; let nH = 0;
   runs.forEach((r, k) => {
@@ -146,6 +149,7 @@ export function daySummary(reports, gps = []) {
     const runJumps = jumps.filter((j) => j.tsr >= r.tsr - 5000 && j.tsr <= t1 + 5000);
     const item = { ...r, no: k + 1, vmax: g.vmax, dist: g.dist, drop: g.drop, jumpList: runJumps };
     out.runs.push(item);
+    if (!isImported(r)) out.imu += 1;
     out.rideS += r.dur || 0;
     out.dist += g.dist;
     out.turns += r.turns || 0;

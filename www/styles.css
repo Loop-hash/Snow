@@ -236,3 +236,12 @@ a { color: var(--toe); }
 .sheet { position: fixed; inset: 0; background: rgba(0, 0, 0, .55); display: flex; align-items: flex-end; z-index: 50; }
 .sheet-in { width: 100%; background: var(--card); border-radius: 20px 20px 0 0; padding: 20px max(5vw, 16px) 28px; display: flex; flex-direction: column; gap: 12px; }
 .sheet-in input { min-height: 46px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--text); padding: 0 12px; font: 600 16px Manrope, sans-serif; }
+
+/* import zjazdów z GPS */
+.fpick-btn { display: flex; justify-content: center; align-items: center; cursor: pointer; }
+.fpick-btn input { display: none; }
+.fpick-btn.busy { opacity: .6; pointer-events: none; }
+.gps-tag { color: var(--dim, #8a8f98); border: 1px solid currentColor; border-radius: 6px; padding: 1px 6px; font-style: normal; font-size: 11px; }
+.card.imp { display: flex; flex-direction: column; gap: 8px; }
+.imp-big { display: flex; align-items: baseline; gap: 8px; }
+.btn.wide { width: 100%; }
