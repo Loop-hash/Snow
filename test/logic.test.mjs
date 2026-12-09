@@ -112,9 +112,9 @@ console.log('logic: OK');
   assert.equal(gLoad(1.0).n, 0);
   assert.equal(gLoad(2.0).label, '1 człowiek');                 // 2 g przy 70 kg: drugi człowiek
   assert.equal(gLoad(3.0).label, '2 osoby');                    // 140 kg
-  assert.equal(gLoad(50, 70).label, '1 nosorożec');             // 3430 kg
-  assert.equal(gLoad(50, 110).obj.e, '🐘');                     // 5390 kg
-  assert.equal(gLoad(10).label, '1 krowa');
+  assert.equal(gLoad(50, 70).label, '3 samochody');             // 3430 kg
+  assert.equal(gLoad(50, 110).obj.id, 'slon');                  // 5390 kg
+  assert.equal(gLoad(10).label, '1 koń');
   assert.equal(dayPeakG([{ t: 'run', gmax: 2.1, key: 'a' }, { t: 'jump', imp: 4.5, key: 'b' }]).src, 'przy lądowaniu skoku');
   console.log('gLoad: OK');
 }

@@ -549,12 +549,25 @@ function dayView() {
 }
 
 // ---------- przeciążenie dnia: co na tobie stoi ----------
+// proste rysunki kreską (viewBox 64×40, dół rysunku na y=38, żeby stały jeden na drugim)
+const LOAD_SVG = {
+  plecak: '<rect x="20" y="10" width="24" height="28" rx="6"/><path d="M26 10V7a6 6 0 0 1 12 0v3M24 25h16v8H24z"/>',
+  pies: '<path d="M14 22h26l6-8h6l2 4-4 4v16M14 22v16M22 30v8M40 30v8M14 22l-6-6"/><path d="M48 14l-2-5"/>',
+  czlowiek: '<circle cx="32" cy="7" r="5"/><path d="M32 12v14M32 26l-6 12M32 26l6 12M22 16l10 3 10-3"/>',
+  kon: '<path d="M12 18h30l6-12 8 4-2 4-4-1-4 9v16M12 18v20M20 28v10M36 28v10M12 18l-6 10"/>',
+  auto: '<path d="M6 30v-8l8-2 8-8h20l8 8 8 2v8z"/><circle cx="18" cy="32" r="5"/><circle cx="46" cy="32" r="5"/><path d="M24 20l4-5h12l6 5z"/>',
+  slon: '<path d="M8 38V20a12 12 0 0 1 12-12h18a12 12 0 0 1 12 12v18M20 38V28M38 38V28"/><path d="M50 18c6 2 8 8 6 16l-3 2"/><path d="M44 12c-6 0-8 8-2 12"/>',
+  autobus: '<rect x="4" y="6" width="56" height="26" rx="4"/><path d="M4 18h56M12 10h8v6h-8zM24 10h8v6h-8zM36 10h8v6h-8zM48 10h8v6h-8z"/><circle cx="16" cy="34" r="4"/><circle cx="48" cy="34" r="4"/>',
+  wieloryb: '<path d="M4 26c4-12 20-16 34-12 8 2 14 6 16 12-8 8-30 10-44 6zM54 26l6-8M54 26l8 4"/><circle cx="14" cy="24" r="1.5"/><path d="M20 30h14M24 13V5M24 7l-4-4M24 7l4-4"/>',
+};
+const loadSvg = (id, i) => `<svg class="pk-o" style="animation-delay:${(i * 0.18).toFixed(2)}s" viewBox="0 0 64 40" width="58" height="36"
+  fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">${LOAD_SVG[id] || ''}</svg>`;
+
 function peakCard(p, today) {
   const kg = settings.kg || 70;
   const L = gLoad(p.g, kg);
-  const n = Math.min(L.n, 6);
-  const stack = L.obj ? Array.from({ length: n }, (_, i) =>
-    `<span class="pk-o" style="animation-delay:${(i * 0.18).toFixed(2)}s">${L.obj.e}</span>`).join('') : '';
+  const n = Math.min(L.n, 4);
+  const stack = L.obj ? Array.from({ length: n }, (_, i) => loadSvg(L.obj.id, i)).join('') : '';
   const t = L.extra >= 1000 ? `${fmtNum(L.extra / 1000, 1)} t` : `${Math.round(L.extra)} kg`;
   return `<section class="card peak">
       <div class="pk-txt">
@@ -565,7 +578,7 @@ function peakCard(p, today) {
         <small class="dim">Szczyt zmierzony na desce, trwał ułamek sekundy; ciało dostaje mniej.${settings.kg ? '' : ' Przyjąłem 70 kg, swoją wagę ustawisz w Ustawieniach.'}</small>
       </div>
       <div class="pk-pic" aria-hidden="true">
-        <div class="pk-stack">${stack}${L.n > 6 ? `<span class="pk-more">×${L.n}</span>` : ''}</div>
+        <div class="pk-stack">${stack}${L.n > 4 ? `<span class="pk-more">×${L.n}</span>` : ''}</div>
         <svg viewBox="0 0 40 70" width="44" height="77"><circle cx="20" cy="9" r="7" fill="none" stroke="#D4F56A" stroke-width="3"/>
           <path d="M20 16v26M20 42l-9 24M20 42l9 24M6 22l14 4 14-4" fill="none" stroke="#D4F56A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </div>

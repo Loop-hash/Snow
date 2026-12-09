@@ -347,18 +347,14 @@ export function coachLapText(lap, lapM) {
 // ---------- przeciążenie dnia: "co na tobie stoi" ----------
 // Dodatkowy ciężar przy n g to (n - 1) × twoja masa: tyle musiałoby na tobie stać, żeby nogi czuły to samo.
 export const LOADS = [
-  { kg: 8, e: '🎒', f: ['plecak', 'plecaki', 'plecaków'] },
-  { kg: 30, e: '🐕', f: ['pies', 'psy', 'psów'] },
-  { kg: 70, e: '🧍', f: ['człowiek', 'osoby', 'osób'] },
-  { kg: 200, e: '🏍️', f: ['motocykl', 'motocykle', 'motocykli'] },
-  { kg: 350, e: '🐻', f: ['niedźwiedź', 'niedźwiedzie', 'niedźwiedzi'] },
-  { kg: 500, e: '🐴', f: ['koń', 'konie', 'koni'] },
-  { kg: 700, e: '🐄', f: ['krowa', 'krowy', 'krów'] },
-  { kg: 1300, e: '🚗', f: ['samochód', 'samochody', 'samochodów'] },
-  { kg: 2300, e: '🦏', f: ['nosorożec', 'nosorożce', 'nosorożców'] },
-  { kg: 5000, e: '🐘', f: ['słoń', 'słonie', 'słoni'] },
-  { kg: 12000, e: '🚌', f: ['autobus', 'autobusy', 'autobusów'] },
-  { kg: 100000, e: '🐋', f: ['płetwal błękitny', 'płetwale błękitne', 'płetwali błękitnych'] },
+  { kg: 8, id: 'plecak', f: ['plecak', 'plecaki', 'plecaków'] },
+  { kg: 30, id: 'pies', f: ['pies', 'psy', 'psów'] },
+  { kg: 70, id: 'czlowiek', f: ['człowiek', 'osoby', 'osób'] },
+  { kg: 500, id: 'kon', f: ['koń', 'konie', 'koni'] },
+  { kg: 1300, id: 'auto', f: ['samochód', 'samochody', 'samochodów'] },
+  { kg: 5000, id: 'slon', f: ['słoń', 'słonie', 'słoni'] },
+  { kg: 12000, id: 'autobus', f: ['autobus', 'autobusy', 'autobusów'] },
+  { kg: 100000, id: 'wieloryb', f: ['płetwal błękitny', 'płetwale błękitne', 'płetwali błękitnych'] },
 ];
 
 export function gLoad(g, kg = 70) {

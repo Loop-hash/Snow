@@ -214,7 +214,7 @@ a { color: var(--toe); }
 .peak .pk-txt p { margin: 8px 0 4px; }
 .pk-pic { display: flex; flex-direction: column; align-items: center; flex: none; }
 .pk-stack { display: flex; flex-direction: column-reverse; align-items: center; line-height: 1; }
-.pk-o { font-size: 30px; margin-bottom: -4px; }
+.pk-o { color: var(--toe); display: block; margin-bottom: -1px; }
 .pk-more { font-weight: 800; color: var(--lime, #D4F56A); margin-bottom: 4px; }
 @media (prefers-reduced-motion: no-preference) {
   .pk-o { animation: pkdrop .45s cubic-bezier(.3, 1.5, .5, 1) both; }
