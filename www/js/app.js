@@ -3,7 +3,7 @@ import {
   resolveTs, dayKey, daySummary, fmtNum, fmtDur, fmtClock, fmtDate, plural, runTip, coachRunText, coachJumpText,
   skateSummary, skateTip, coachSkateText, coachLapText, SRC_TXT, SK_STRIDE, skSpeed, gLoad, dayPeakG, isImported,
 } from './logic.js';
-import { parseFile, findRuns, runReport, freshRuns, describe } from './importer.js';
+import { parseFile, findRuns, runReport, freshRuns, describe, imuStats } from './importer.js';
 import * as store from './store.js';
 import { SnowLink, hasBle } from './ble.js';
 import { GpsLogger } from './gps.js';
@@ -215,6 +215,7 @@ async function onMessage(d) {
   switch (d.t) {
     case 'hello': {
       S.hello = d;
+      if (d.stance) store.setSetting('stance', d.stance);
       if (d.start) {
         const RC = { 1: 'włączenie zasilania', 2: 'przycisk RESET', 3: 'watchdog', 4: 'pobudka ze snu', 5: 'restart z konsoli (Thonny)' };
         const why = RC[d.start.rc] || 'powód ' + d.start.rc;
@@ -296,6 +297,7 @@ async function onMessage(d) {
       break;
     case 'stance':
       if (S.hello) S.hello.stance = d.stance;
+      if (d.stance) store.setSetting('stance', d.stance);
       if (S.view === 'settings') render();
       break;
     case 'fw':
@@ -556,7 +558,7 @@ function dayView() {
             <span style="color:#D4F56A">${km >= 0.1 ? fmtNum(km, 1) + ' km' : '– km'}</span>
             <span style="color:#FF6F6F">${fmtDur(s.rideS)}</span>
           </div>
-          <span class="dim">${s.imu ? `${s.turns} ${plural(s.turns, ['skręt', 'skręty', 'skrętów'])} · ${s.toe} palce · ${s.heel} pięta` : 'zjazdy z samego GPS, bez Snowa na desce'}</span>
+          <span class="dim">${s.imu ? `${s.turns} ${plural(s.turns, ['skręt', 'skręty', 'skrętów'])} · ${s.toe} palce · ${s.heel} pięta` : 'zjazdy z telefonu, bez Snowa na desce'}</span>
         </div>
         ${s.imu ? ch.carveDial(s.carvePct) : ''}
       </section>
@@ -596,8 +598,8 @@ function dayView() {
         <span class="h">Zjazdy</span>
         ${s.runs.slice().reverse().map((r) => (isImported(r) ? `<button class="run-row" data-act="open-run" data-no="${r.no}">
           <span class="no">${r.no}</span>
-          <span class="rr"><b>${fmtClock(r.tsr)} · ${fmtDur(r.dur)}</b><small>${r.dist > 50 ? fmtNum(r.dist / 1000, 2) + ' km' : ''}${r.drop ? ` · ${Math.round(r.drop)} m w dół` : ''}${r.vmax ? ` · ${Math.round(r.vmax)} km/h` : ''}</small></span>
-          <span class="tags"><i class="gps-tag">GPS</i></span>
+          <span class="rr"><b>${fmtClock(r.tsr)} · ${fmtDur(r.dur)}</b><small>${r.phone ? `${r.turns || 0} ${plural(r.turns || 0, ['skręt', 'skręty', 'skrętów'])} · ` : ''}${r.dist > 50 ? fmtNum(r.dist / 1000, 2) + ' km' : ''}${r.drop ? ` · ${Math.round(r.drop)} m w dół` : ''}${r.vmax ? ` · ${Math.round(r.vmax)} km/h` : ''}</small></span>
+          <span class="tags"><i class="gps-tag">${r.phone ? 'TELEFON' : 'GPS'}</i></span>
         </button>` : `<button class="run-row" data-act="open-run" data-no="${r.no}">
           <span class="no">${r.no}</span>
           <span class="rr"><b>${fmtClock(r.tsr)} · ${fmtDur(r.dur)}</b><small>${r.turns} ${plural(r.turns, ['skręt', 'skręty', 'skrętów'])} · ${r.carve}% ciętych${r.vmax ? ` · ${Math.round(r.vmax)} km/h` : ''}${r.jumps ? ` · ${r.jumps} ✈` : ''}</small></span>
@@ -645,7 +647,7 @@ function peakCard(p, today) {
         <span class="huge">${fmtNum(p.g, p.g >= 10 ? 1 : 2)} g</span>
         <span class="dim">${esc(p.src)}${p.tsr ? ' · ' + fmtClock(p.tsr) : ''}</span>
         <p>Nogi czuły to tak, jakby stało na tobie <b>${esc(L.label)}</b>${L.obj ? ` (ok. ${t})` : ''}.</p>
-        <small class="dim">Szczyt zmierzony na desce, trwał ułamek sekundy; ciało dostaje mniej.${settings.kg ? '' : ' Przyjąłem 70 kg, swoją wagę ustawisz w Ustawieniach.'}</small>
+        <small class="dim">${p.phone ? 'Zmierzone telefonem w kieszeni, średnio z pół sekundy.' : 'Szczyt zmierzony na desce, trwał ułamek sekundy; ciało dostaje mniej.'}${settings.kg ? '' : ' Przyjąłem 70 kg, swoją wagę ustawisz w Ustawieniach.'}</small>
       </div>
       <div class="pk-pic" aria-hidden="true">
         <div class="pk-stack">${stack}${L.n > 4 ? `<span class="pk-more">×${L.n}</span>` : ''}</div>
@@ -777,10 +779,18 @@ function runView() {
   const gpsOnly = isImported(r);
   const on3d = r.dist > 50 ? '<button class="btn wide" data-act="run-3d">Pokaż zjazd na górze 3D</button>' : '';
   const body = gpsOnly ? `<section class="card imp">
-      <span class="h">Zjazd z samego GPS</span>
+      <span class="h">${r.phone ? 'Zjazd z telefonu' : 'Zjazd z samego GPS'}</span>
       <div class="imp-big"><span class="huge">${r.vmax ? Math.round(r.vmax) : '–'}</span><span class="dim2">km/h max</span></div>
-      <p class="dim">${r.src === 'gps' ? 'Wycięty ze śladu GPS telefonu' : `Z pliku ${esc(r.file || 'GPX')}`}. Kąty krawędzi, skręty, przeciążenia i skoki mierzy tylko Snow na desce, więc ich tu nie ma.</p>
+      <p class="dim">${r.src === 'gps' ? 'Wycięty ze śladu GPS telefonu' : `Z pliku ${esc(r.file || 'GPX')}`}. ${r.phone
+        ? 'Skręty i przeciążenia z czujników telefonu w kieszeni: skręt to obrót ciała, a g to szczyt z pół sekundy. Kąty krawędzi mierzy tylko Snow na desce.'
+        : 'Kąty krawędzi, skręty, przeciążenia i skoki mierzy tylko Snow na desce, więc ich tu nie ma.'}</p>
     </section>
+    ${r.phone ? `<div class="grid3">
+      <div class="card stat"><small>skręty</small><b>${r.turns || 0}</b></div>
+      <div class="card stat"><small>palce · pięta</small><b><span style="color:#8EC9F5">${r.toe || 0}</span> · <span style="color:#FF6F6F">${r.heel || 0}</span></b></div>
+      <div class="card stat"><small>rytm</small><b>${r.turns && r.dur ? Math.round(r.turns / r.dur * 60) + '/min' : '–'}</b></div>
+    </div>
+    ${r.g1 && r.g1.length ? `<section class="card"><div class="row-between"><span class="h">Przeciążenia (telefon)</span><b>${fmtNum(r.gmax, 1)} g</b></div>${ch.runChart(r, 'g')}</section>` : ''}` : ''}
     <div class="grid3">
       <div class="card stat"><small>czas</small><b>${fmtDur(r.dur)}</b></div>
       <div class="card stat"><small>dystans</small><b>${r.dist > 50 ? fmtNum(r.dist / 1000, 2) + ' km' : '–'}</b></div>
@@ -794,7 +804,7 @@ function runView() {
   return `<header class="top">
       <div class="top-l">
         <button class="sq" data-act="go" data-view="day" aria-label="Wróć do dnia"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M15 18l-6-6 6-6"/></svg></button>
-        <div><span class="sub">${fmtClock(r.tsr)} · ${gpsOnly ? 'tylko GPS' : `${r.turns} ${plural(r.turns, ['skręt', 'skręty', 'skrętów'])}`}</span><h1>Zjazd ${r.no}</h1></div>
+        <div><span class="sub">${fmtClock(r.tsr)} · ${gpsOnly ? (r.phone ? 'z telefonu' : 'tylko GPS') : `${r.turns} ${plural(r.turns, ['skręt', 'skręty', 'skrętów'])}`}</span><h1>Zjazd ${r.no}</h1></div>
       </div>
       <div class="navpair">
         <button class="sq" data-act="run-step" data-key="${prev ? prev.key : ''}" ${prev ? '' : 'disabled'} aria-label="Poprzedni zjazd"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M15 18l-6-6 6-6"/></svg></button>
@@ -892,10 +902,12 @@ function impBusy(on) {
   const b = $('#impPick');
   if (b) { b.classList.toggle('busy', on); b.firstChild.textContent = on ? 'Czytam plik…' : 'Wybierz plik'; }
 }
-async function saveImported(runs, src, name) {
+async function saveImported(runs, src, name, imu) {
   const days = new Set();
+  const stance = store.getSetting('stance', 'regular');
   for (const r of runs) {
-    const rep = await store.putReport({ ...runReport(r, src, name), rx: Date.now() });
+    const st = imu ? imuStats(imu, r.t0, r.t1, stance) : null;   // czujniki telefonu (np. phyphox): skręty i przeciążenia
+    const rep = await store.putReport({ ...runReport(r, src, name), ...(st || {}), phone: !!st, rx: Date.now() });
     days.add(rep.day);
   }
   await rdb.rebuild(true);   // trasy i rekordy od nowa: import mógł dodać dłuższy przejazd albo starsze dni
@@ -903,7 +915,7 @@ async function saveImported(runs, src, name) {
 }
 async function importFile(file) {
   impBusy(true);
-  const { pts, approx } = await parseFile(file.name, await file.arrayBuffer(), file.lastModified);
+  const { pts, approx, imu } = await parseFile(file.name, await file.arrayBuffer(), file.lastModified);
   const runs = findRuns(pts);
   if (!runs.length) {
     const d = describe(pts);
@@ -931,7 +943,7 @@ async function importFile(file) {
     for (const p of pts) if (p.t >= r.t0 - 5000 && p.t <= r.t1 + 5000) add.push({ t: p.t, lat: p.lat, lon: p.lon, alt: p.alt, spd: p.spd, src: 'gpx' });
   }
   await store.addGps(add);
-  const days = await saveImported(fresh, 'gpx', file.name);
+  const days = await saveImported(fresh, 'gpx', file.name, imu);
   document.querySelectorAll('.sheet').forEach((x) => x.remove());
   S.day = days[days.length - 1];
   await loadDay();

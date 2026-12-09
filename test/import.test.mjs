@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { parseTrack, parseFile, findRuns, runReport, freshRuns } from '../www/js/importer.js';
+import { parseTrack, parseFile, findRuns, runReport, freshRuns, imuStats } from '../www/js/importer.js';
 
 // Sztuczny dzień w Szczyrku: GPS co 1 s, szum 3 m w poziomie i 4 m w pionie
 const LAT0 = 49.70; const LON0 = 19.03;
@@ -90,5 +90,22 @@ await assert.rejects(parseFile('x.csv', new TextEncoder().encode('a,b\n1,2').buf
   assert.ok(hr[0].dur > 160, 'zjazd do samego dołu: ' + hr[0].dur);
 }
 function fillSpeedHard(p) { return parseTrack(`<gpx><trk><trkseg>${p.map((q) => `<trkpt lat="${q.lat}" lon="${q.lon}"><ele>${q.alt}</ele><time>${new Date(q.t).toISOString()}</time></trkpt>`).join('')}</trkseg></trk></gpx>`); }
+
+// czujniki telefonu: 60 s jazdy, skręt co 1,5 s (obrót ±0,8 rad/s), szczyt 2,5 g przez sekundę, pojedyncze stuknięcie 6 g
+{
+  const bin = 0.05; const n = 70 / bin;
+  const yaw = new Float32Array(n); const g = new Float32Array(n).fill(1);
+  for (let i = 0; i < n; i++) { const t = i * bin; if (t > 5 && t < 65) yaw[i] = 0.8 * Math.sin(Math.PI * (t - 5) / 1.5); }
+  for (let i = 30 / bin; i < 31 / bin; i++) g[i] = 2.5;
+  g[40 / bin] = 6;
+  const imu = { t0: 1e12, bin, g, yaw };
+  const st = imuStats(imu, 1e12 + 5000, 1e12 + 65000, 'regular');
+  assert.ok(Math.abs(st.turns - 40) <= 1, 'skręty: ' + st.turns);
+  assert.ok(Math.abs(st.toe - st.heel) <= 1);
+  assert.ok(st.gmax > 2.3 && st.gmax < 2.7, 'g max bez stuknięcia: ' + st.gmax);
+  const first = st.tl[0][1];
+  assert.equal(first, -1, 'regular: pierwszy skręt w lewo to pięta');
+  assert.equal(imuStats(imu, 1e12 + 5000, 1e12 + 65000, 'goofy').tl[0][1], 1, 'goofy: w lewo to palce');
+}
 
 console.log('import: ok');

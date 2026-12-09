@@ -373,9 +373,9 @@ export function gLoad(g, kg = 70) {
 // Najwyższe przeciążenie dnia i skąd: skręt / szczyt w zjeździe, lądowanie, wywrotka, upadek na łyżwach
 export function dayPeakG(reports) {
   let best = null;
-  const take = (g, src, r) => { if (g > 0 && (!best || g > best.g)) best = { g, src, key: r.key, tsr: r.tsr }; };
+  const take = (g, src, r) => { if (g > 0 && (!best || g > best.g)) best = { g, src, key: r.key, tsr: r.tsr, phone: !!r.phone }; };
   for (const r of reports) {
-    if (r.t === 'run') take(r.gmax || 0, 'w zjeździe', r);
+    if (r.t === 'run') take(r.gmax || 0, r.phone ? 'w zjeździe (telefon)' : 'w zjeździe', r);
     else if (r.t === 'jump') take(r.imp || 0, 'przy lądowaniu skoku', r);
     else if (r.t === 'crash') take(r.imp || 0, 'przy wywrotce', r);
   }

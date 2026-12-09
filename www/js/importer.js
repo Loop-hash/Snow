@@ -436,13 +436,142 @@ export async function parseFile(name, buf, lastModified) {
   for (const [, rows] of tables) {
     const r = tableToPoints(rows, starts);
     if (!r) continue;
+    let toAbs = null;     // czas pomiaru [s] -> czas rzeczywisty [ms]
+    let approx = r.approx;
     if (r.needT0) {      // sam CSV z phyphoxa, bez metadanych: zakładamy, że pomiar skończył się przy zapisie pliku
       const end = r.pts[r.pts.length - 1].t;
       const t0 = (lastModified || Date.now()) - end * 1000;
       for (const p of r.pts) { p.t = t0 + p.t * 1000; delete p.rel; }
-      return { pts: finishPts(r.pts), approx: true };
+      toAbs = (x) => t0 + x * 1000;
+      approx = true;
+    } else if (starts) {
+      toAbs = (x) => { let st = starts[0]; for (const q of starts) if (q.exp <= x + 1e-6) st = q; return st.sys + (x - st.exp) * 1000; };
     }
-    return { pts: finishPts(r.pts), approx: r.approx };
+    const pts = finishPts(r.pts);
+    let imu = null;
+    try { imu = toAbs ? readImu(tables, toAbs) : null; } catch (e) { imu = null; }
+    return { pts, approx, imu };
   }
   throw new Error('nie znalazłem kolumn z szerokością i długością geograficzną. Obsługuję GPX, KML, TCX, CSV i Excel (np. z phyphoxa).');
+}
+
+// ---------- czujniki telefonu (phyphox: akcelerometr, żyroskop, grawitacja) ----------
+// Telefon w kieszeni nie zmierzy kąta krawędzi, ale skręty widać w obrocie wokół pionu,
+// a przeciążenia w module przyspieszenia.
+const BIN = 0.05;   // s
+
+function sensorTable(tables, re) {
+  const hit = tables.find(([n, rows]) => re.test(n) && rows.length > 10);
+  if (!hit) return null;
+  const rows = hit[1];
+  const out = [];
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i];
+    if (!r) continue;
+    const t = toNum(r[0]); const x = toNum(r[1]); const y = toNum(r[2]); const z = toNum(r[3]);
+    if (t == null || x == null || y == null || z == null) continue;
+    out.push(t, x, y, z);
+  }
+  return out.length ? Float64Array.from(out) : null;
+}
+
+// -> { t0 [ms], bin [s], g: moduł przyspieszenia [g] w binach, yaw: obrót wokół pionu [rad/s] w binach }
+function readImu(tables, toAbs) {
+  const A = sensorTable(tables, /^(?!.*linear)(.*accel|.*przyspiesz)/i);
+  const W = sensorTable(tables, /gyro|żyrosk|zyrosk/i);
+  if (!A && !W) return null;
+  const Gr = sensorTable(tables, /gravit|grawit/i);
+  const tEnd = Math.max(A ? A[A.length - 4] : 0, W ? W[W.length - 4] : 0);
+  const n = Math.ceil(tEnd / BIN) + 1;
+  const g = new Float32Array(n);
+  const gc = new Uint16Array(n);
+  const up = [new Float32Array(n), new Float32Array(n), new Float32Array(n)];
+  const uc = new Uint16Array(n);
+  if (A) {
+    for (let k = 0; k < A.length; k += 4) {
+      const i = Math.min(n - 1, Math.floor(A[k] / BIN));
+      g[i] += Math.hypot(A[k + 1], A[k + 2], A[k + 3]) / 9.81; gc[i]++;
+      if (!Gr) { up[0][i] += A[k + 1]; up[1][i] += A[k + 2]; up[2][i] += A[k + 3]; uc[i]++; }
+    }
+  }
+  if (Gr) for (let k = 0; k < Gr.length; k += 4) { const i = Math.min(n - 1, Math.floor(Gr[k] / BIN)); up[0][i] += Gr[k + 1]; up[1][i] += Gr[k + 2]; up[2][i] += Gr[k + 3]; uc[i]++; }
+  // kierunek "w górę": grawitacja z telefonu albo wygładzony akcelerometr (ok. 1 s)
+  let ux = 0; let uy = 0; let uz = 1;
+  const a = Gr ? 1 : 0.05;
+  const U = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    if (uc[i]) {
+      const x = up[0][i] / uc[i]; const y = up[1][i] / uc[i]; const z = up[2][i] / uc[i]; const m = Math.hypot(x, y, z) || 1;
+      ux += a * (x / m - ux); uy += a * (y / m - uy); uz += a * (z / m - uz);
+    }
+    const m = Math.hypot(ux, uy, uz) || 1;
+    U[i * 3] = ux / m; U[i * 3 + 1] = uy / m; U[i * 3 + 2] = uz / m;
+    g[i] = gc[i] ? g[i] / gc[i] : 1;
+  }
+  const yaw = new Float32Array(n);
+  const yc = new Uint16Array(n);
+  if (W) {
+    for (let k = 0; k < W.length; k += 4) {
+      const i = Math.min(n - 1, Math.floor(W[k] / BIN));
+      yaw[i] += W[k + 1] * U[i * 3] + W[k + 2] * U[i * 3 + 1] + W[k + 3] * U[i * 3 + 2]; yc[i]++;
+    }
+    for (let i = 0; i < n; i++) yaw[i] = yc[i] ? yaw[i] / yc[i] : 0;
+  }
+  return { t0: toAbs(0), bin: BIN, g: A ? g : null, yaw: W ? yaw : null };
+}
+
+const movAvg = (x, k) => {   // średnia ruchoma o szerokości k, wyśrodkowana
+  const c = new Float64Array(x.length + 1);
+  for (let i = 0; i < x.length; i++) c[i + 1] = c[i] + x[i];
+  const out = new Float32Array(x.length);
+  const h = k >> 1;
+  for (let i = 0; i < x.length; i++) {
+    const a = Math.max(0, i - h);
+    const b = Math.min(x.length, i - h + k);
+    out[i] = (c[b] - c[a]) / (b - a);
+  }
+  return out;
+};
+
+// statystyki zjazdu z czujników telefonu: skręty (strona z kierunku obrotu i ustawienia nóg), przeciążenia
+export function imuStats(imu, t0, t1, stance = 'regular') {
+  if (!imu) return null;
+  const i0 = Math.max(0, Math.floor((t0 - imu.t0) / 1000 / imu.bin));
+  const i1 = Math.floor((t1 - imu.t0) / 1000 / imu.bin);
+  const out = {};
+  if (imu.yaw && i1 - i0 > 20) {
+    const y = movAvg(imu.yaw.subarray(Math.max(0, i0 - 10), Math.min(imu.yaw.length, i1 + 10)), Math.round(0.6 / imu.bin));
+    const off = Math.max(0, i0 - 10);
+    let st = 0;
+    const tl = [];
+    for (let k = 0; k < y.length; k++) {
+      const i = off + k;
+      if (i < i0 || i > i1) continue;
+      const dir = y[k] > 0.35 ? 1 : y[k] < -0.35 ? -1 : 0;   // +1: w lewo (patrząc z góry)
+      if (dir && dir !== st) {
+        st = dir;
+        // regular (lewa noga z przodu): skręt w lewo to pięta, w prawo palce; goofy odwrotnie
+        const side = (dir > 0) === (stance !== 'goofy') ? -1 : 1;
+        tl.push([Math.round((i - i0) * imu.bin * 1000), side, 0, 0]);
+      }
+    }
+    out.tl = tl;
+    out.turns = tl.length;
+    out.toe = tl.filter((x) => x[1] > 0).length;
+    out.heel = tl.length - out.toe;
+  }
+  if (imu.g && i1 - i0 > 20) {
+    const gs = movAvg(imu.g.subarray(i0, Math.min(imu.g.length, i1 + 1)), Math.round(0.5 / imu.bin));   // pół sekundy: bez pojedynczych stuknięć
+    let gmax = 0;
+    const g1 = [];
+    const per = Math.round(1 / imu.bin);
+    for (let k = 0; k < gs.length; k++) {
+      if (gs[k] > gmax) gmax = gs[k];
+      const sI = Math.floor(k / per);
+      g1[sI] = Math.max(g1[sI] || 0, Math.round(gs[k] * 10));
+    }
+    out.gmax = Math.round(gmax * 100) / 100;
+    out.g1 = g1;
+  }
+  return Object.keys(out).length ? out : null;
 }
