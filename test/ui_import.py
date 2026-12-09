@@ -34,6 +34,7 @@ def go(sec, vx, vy, vz):
 for k in range(2):
     go(420, 0, 2.4, 0.95); go(60, 0.3, 0, 0); go(150, 1, -7, -2.6); go(90, 0, 0, 0)
 gpx = os.path.join(OUT, "szczyrk.gpx")
+XLSX = os.environ.get("XLSX")
 with open(gpx, "w") as f:
     f.write('<?xml version="1.0"?><gpx version="1.1" creator="Slopes"><trk><trkseg>\n')
     for (tt, la, lo, al) in pts:
@@ -53,7 +54,7 @@ try:
         pg.click("[data-act=imp-open]")
         pg.wait_for_timeout(300)
         pg.screenshot(path=f"{OUT}/1_arkusz.png")
-        pg.set_input_files("#impFile", gpx)
+        pg.set_input_files("#impFile", XLSX or gpx)
         pg.wait_for_timeout(2000)
         pg.screenshot(path=f"{OUT}/2_dzien.png", full_page=True)
         print("toast:", pg.evaluate("(document.querySelector('#toast')||{}).textContent"))

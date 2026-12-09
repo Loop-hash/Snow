@@ -165,3 +165,227 @@ export function freshRuns(runs, existing) {
     return ov > 0.3 * Math.min(e1 - e.tsr || 1, r.t1 - r.t0);
   }));
 }
+
+// ---------- tabele: CSV i Excel (np. phyphox: „Lokalizacja (GPS)”), też spakowane w ZIP ----------
+
+// ZIP bez bibliotek: katalog centralny + rozpakowanie przez DecompressionStream
+async function unzip(buf) {
+  const u8 = new Uint8Array(buf);
+  const dv = new DataView(buf);
+  let e = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 66000); i--) if (dv.getUint32(i, true) === 0x06054b50) { e = i; break; }
+  if (e < 0) throw new Error('uszkodzony plik ZIP/Excel.');
+  const n = dv.getUint16(e + 10, true);
+  let p = dv.getUint32(e + 16, true);
+  const files = {};
+  for (let k = 0; k < n; k++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    const method = dv.getUint16(p + 10, true);
+    const csize = dv.getUint32(p + 20, true);
+    const nl = dv.getUint16(p + 28, true);
+    const xl = dv.getUint16(p + 30, true);
+    const cl = dv.getUint16(p + 32, true);
+    const off = dv.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nl));
+    p += 46 + nl + xl + cl;
+    files[name] = async () => {
+      const s = off + 30 + dv.getUint16(off + 26, true) + dv.getUint16(off + 28, true);
+      const raw = u8.subarray(s, s + csize);
+      if (method === 0) return new TextDecoder().decode(raw);
+      if (method !== 8) throw new Error('nieobsługiwana kompresja w ZIP.');
+      const st = new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+      return new TextDecoder().decode(await new Response(st).arrayBuffer());
+    };
+  }
+  return files;
+}
+
+const xmlText = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+
+// Excel (.xlsx) -> { nazwa arkusza: wiersze }
+async function readXlsx(files) {
+  const get = async (n) => (files[n] ? files[n]() : '');
+  const shared = [...(await get('xl/sharedStrings.xml')).matchAll(/<si>([\s\S]*?)<\/si>/g)]
+    .map((m) => xmlText([...m[1].matchAll(/<t[^>]*>([^<]*)<\/t>/g)].map((x) => x[1]).join('')));
+  const rels = {};
+  for (const m of (await get('xl/_rels/workbook.xml.rels')).matchAll(/<Relationship\b([^>]*)\/?>/g)) rels[attr(m[1], 'Id')] = attr(m[1], 'Target');
+  const out = {};
+  for (const m of (await get('xl/workbook.xml')).matchAll(/<sheet\b([^>]*)\/?>/g)) {
+    const name = xmlText(attr(m[1], 'name') || '');
+    let tgt = rels[attr(m[1], 'r:id')] || '';
+    tgt = tgt.replace(/^\/?xl\//, '').replace(/^\//, '');
+    const xml = await get('xl/' + tgt);
+    const rows = [];
+    for (const r of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
+      const row = [];
+      for (const c of r[1].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+        const ref = attr(c[1], 'r') || '';
+        const col = ref ? ref.replace(/\d+/g, '').split('').reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0) - 1 : row.length;
+        const typ = attr(c[1], 't');
+        const body = c[2] || '';
+        const v = (body.match(/<v>([^<]*)<\/v>/) || [])[1];
+        let val = v == null ? xmlText((body.match(/<t[^>]*>([^<]*)<\/t>/) || [])[1] || '') : xmlText(v);
+        if (typ === 's') val = shared[Number(v)] || '';
+        row[col] = val;
+      }
+      rows.push(row);
+    }
+    out[name] = rows;
+  }
+  return out;
+}
+
+// CSV: przecinek, średnik albo tabulator; liczby z kropką albo przecinkiem
+function readCsv(text) {
+  const lines = text.replace(/^﻿/, '').split(/\r?\n/).filter((l) => l.trim());
+  if (!lines.length) return [];
+  const h = lines[0];
+  const sep = h.includes('\t') ? '\t' : (h.split(';').length > h.split(',').length ? ';' : ',');
+  const split = (l) => {
+    const out = [];
+    let cur = '';
+    let q = false;
+    for (const ch of l) {
+      if (ch === '"') q = !q;
+      else if (ch === sep && !q) { out.push(cur); cur = ''; } else cur += ch;
+    }
+    out.push(cur);
+    return out.map((x) => x.trim());
+  };
+  return lines.map(split);
+}
+
+const toNum = (v) => {
+  if (v == null || v === '') return null;
+  if (typeof v === 'number') return v;
+  const s = String(v).trim().replace(/\s/g, '');
+  const x = Number(/^-?\d+,\d+([eE][-+]?\d+)?$/.test(s) ? s.replace(',', '.') : s);
+  return Number.isFinite(x) ? x : null;
+};
+
+// kolumny po nazwach (phyphox i inne loggery, po angielsku, polsku, niemiecku)
+const COLS = {
+  t: /^(time|czas|zeit|timestamp|date|data|datetime|utc)\b|time ?\(s\)|czas ?\(s\)/i,
+  lat: /lat|szeroko|breite/i,
+  lon: /lon|lng|długo|dlugo|länge|lange/i,
+  alt: /height|alti|ele(v|\b)|wysoko|höhe|hohe/i,
+  spd: /veloc|speed|prędko|predko|geschwind/i,
+  acc: /horiz|poziom|genauigkeit|accuracy|dokładn|dokladn/i,
+};
+function findCols(head) {
+  const c = {};
+  head.forEach((h, i) => {
+    const s = String(h || '');
+    for (const k of ['lat', 'lon', 'alt', 'spd', 't']) if (c[k] == null && COLS[k].test(s) && !(k === 't' && /lat|lon/i.test(s))) { c[k] = i; break; }
+    if (c.acc == null && COLS.acc.test(s) && !/vert|pion/i.test(s)) c.acc = i;
+  });
+  return c;
+}
+
+// tabela -> punkty. Czas: bezwzględny w tabeli, albo względny + START-y z metadanych phyphoxa
+function tableToPoints(rows, starts) {
+  const hi = rows.findIndex((r) => r && r.some((x) => /lat|szeroko|breite/i.test(String(x || ''))));
+  if (hi < 0) return null;
+  const c = findCols(rows[hi]);
+  if (c.lat == null || c.lon == null) return null;
+  if (c.t == null) c.t = 0;
+  const pts = [];
+  let rel = null;
+  for (const r of rows.slice(hi + 1)) {
+    if (!r) continue;
+    const lat = toNum(r[c.lat]);
+    const lon = toNum(r[c.lon]);
+    if (lat == null || lon == null || (lat === 0 && lon === 0)) continue;
+    const tv = r[c.t];
+    let t = toNum(tv);
+    if (t == null && tv) { const d = Date.parse(tv); t = Number.isFinite(d) ? d : null; }
+    else if (t != null) {
+      if (rel == null) rel = t < 1e8;               // sekundy od startu pomiaru
+      if (!rel) t = t > 1e11 ? t : t * 1000;        // czas unixowy w s albo ms
+    }
+    if (t == null) continue;
+    pts.push({ t, rel: !!rel, lat, lon, alt: c.alt != null ? toNum(r[c.alt]) : null,
+      spd: c.spd != null ? toNum(r[c.spd]) : null, acc: c.acc != null ? toNum(r[c.acc]) : null });
+  }
+  if (!pts.length) return null;
+  let approx = false;
+  if (pts[0].rel) {
+    if (!starts || !starts.length) return { pts, needT0: true };
+    for (const p of pts) {
+      let s = starts[0];
+      for (const x of starts) if (x.exp <= p.t + 1e-6) s = x;
+      p.t = s.sys + (p.t - s.exp) * 1000;
+    }
+  }
+  for (const p of pts) delete p.rel;
+  return { pts, approx };
+}
+
+// metadane phyphoxa: zdarzenia START/PAUSE z czasem pomiaru i czasem systemowym
+function phyphoxStarts(rows) {
+  if (!rows || !rows.length) return null;
+  const head = rows[0].map((x) => String(x || '').toLowerCase());
+  const ie = head.findIndex((h) => /event|zdarzen/.test(h));
+  const ix = head.findIndex((h) => /experiment|eksperym|pomiar/.test(h));
+  const is = head.findIndex((h) => /system/.test(h) && !/text|tekst/.test(h));
+  if (ix < 0 || is < 0) return null;
+  const out = [];
+  for (const r of rows.slice(1)) {
+    if (ie >= 0 && !/start/i.test(String(r[ie] || ''))) continue;
+    const exp = toNum(r[ix]);
+    let sys = toNum(r[is]);
+    if (exp == null || sys == null) continue;
+    sys = sys > 1e11 ? sys : sys * 1000;
+    out.push({ exp, sys });
+  }
+  return out.length ? out.sort((a, b) => a.exp - b.exp) : null;
+}
+
+function finishPts(pts) {
+  const ok = pts.filter((p) => Number.isFinite(p.t) && Math.abs(p.lat) <= 90 && Math.abs(p.lon) <= 180).sort((a, b) => a.t - b.t);
+  const out = [];
+  for (const p of ok) {
+    if (out.length && p.t - out[out.length - 1].t < 200) continue;
+    if (p.spd != null && !(p.spd >= 0 && p.spd < 60)) p.spd = null;
+    if (p.alt != null && !Number.isFinite(p.alt)) p.alt = null;
+    out.push(p);
+  }
+  if (!out.length) throw new Error('w pliku nie ma punktów GPS.');
+  return fillSpeed(out);
+}
+
+// dowolny plik -> { pts, approx }. approx: czas startu zgadnięty z daty pliku (brak metadanych)
+export async function parseFile(name, buf, lastModified) {
+  const u8 = new Uint8Array(buf);
+  const isZip = u8[0] === 0x50 && u8[1] === 0x4b;
+  let tables = [];       // [[nazwa, wiersze]]
+  if (isZip) {
+    const files = await unzip(buf);
+    if (files['xl/workbook.xml']) tables = Object.entries(await readXlsx(files));
+    else {
+      for (const [n, f] of Object.entries(files)) {
+        if (/\.(gpx|kml|tcx)$/i.test(n)) return { pts: parseTrack(await f()), approx: false };
+        if (/\.(csv|txt|tsv)$/i.test(n)) tables.push([n, readCsv(await f())]);
+      }
+    }
+  } else {
+    const text = new TextDecoder().decode(u8);
+    if (/^\s*(<\?xml|<gpx|<kml|<TrainingCenterDatabase)/i.test(text.slice(0, 300)) || /\.(gpx|kml|tcx)$/i.test(name)) return { pts: parseTrack(text), approx: false };
+    if (/^\s*[{[]/.test(text)) throw new Error('JSON nie obsługuję. Wyeksportuj jako GPX, CSV albo Excel.');
+    tables = [[name, readCsv(text)]];
+  }
+  const meta = tables.find(([n, rows]) => /time|czas/i.test(n) && phyphoxStarts(rows));
+  const starts = meta ? phyphoxStarts(meta[1]) : null;
+  for (const [, rows] of tables) {
+    const r = tableToPoints(rows, starts);
+    if (!r) continue;
+    if (r.needT0) {      // sam CSV z phyphoxa, bez metadanych: zakładamy, że pomiar skończył się przy zapisie pliku
+      const end = r.pts[r.pts.length - 1].t;
+      const t0 = (lastModified || Date.now()) - end * 1000;
+      for (const p of r.pts) { p.t = t0 + p.t * 1000; delete p.rel; }
+      return { pts: finishPts(r.pts), approx: true };
+    }
+    return { pts: finishPts(r.pts), approx: r.approx };
+  }
+  throw new Error('nie znalazłem kolumn z szerokością i długością geograficzną. Obsługuję GPX, KML, TCX, CSV i Excel (np. z phyphoxa).');
+}

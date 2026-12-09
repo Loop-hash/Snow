@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { parseTrack, findRuns, runReport, freshRuns } from '../www/js/importer.js';
+import { parseTrack, parseFile, findRuns, runReport, freshRuns } from '../www/js/importer.js';
 
 // Sztuczny dzień w Szczyrku: GPS co 1 s, szum 3 m w poziomie i 4 m w pionie
 const LAT0 = 49.70; const LON0 = 19.03;
@@ -62,5 +62,16 @@ assert.equal(freshRuns(runs, snow).length, 1, 'zjazd nagrany przez Snow nie jest
 // złe pliki
 assert.throws(() => parseTrack('<html></html>'), /nie rozpoznaję/);
 assert.throws(() => parseTrack('<gpx><trk><trkseg><trkpt lat="1" lon="2"></trkpt></trkseg></trk></gpx>'), /czasu/);
+
+// CSV jak z phyphoxa (średnik, przecinek dziesiętny, czas od startu) i z metadanymi w ZIP-ie pominięty: czas z daty pliku
+const t00 = pts[0].t - 1000;
+const csv = '"Czas (s)";"Szerokość geograficzna (°)";"Długość geograficzna (°)";"Wysokość (m)";"Prędkość (m/s)";"Dokładność pozioma (m)"\n'
+  + pts.map((p) => [(p.t - t00) / 1000, p.lat, p.lon, p.alt, '', 4].map((v) => String(v).replace('.', ',')).join(';')).join('\n');
+const enc = new TextEncoder().encode(csv);
+const res = await parseFile('Location.csv', enc.buffer, pts[pts.length - 1].t);
+assert.equal(res.approx, true);
+assert.ok(Math.abs(res.pts[0].t - pts[0].t) < 2000, 'czas z daty zapisu pliku');
+assert.equal(findRuns(res.pts).length, 2, 'phyphox CSV: dwa zjazdy');
+await assert.rejects(parseFile('x.csv', new TextEncoder().encode('a,b\n1,2').buffer, 0), /szerokością/);
 
 console.log('import: ok');

@@ -3,7 +3,7 @@ import {
   resolveTs, dayKey, daySummary, fmtNum, fmtDur, fmtClock, fmtDate, plural, runTip, coachRunText, coachJumpText,
   skateSummary, skateTip, coachSkateText, coachLapText, SRC_TXT, SK_STRIDE, skSpeed, gLoad, dayPeakG, isImported,
 } from './logic.js';
-import { parseTrack, findRuns, runReport, freshRuns } from './importer.js';
+import { parseFile, findRuns, runReport, freshRuns } from './importer.js';
 import * as store from './store.js';
 import { SnowLink, hasBle } from './ble.js';
 import { GpsLogger } from './gps.js';
@@ -881,7 +881,7 @@ function importSheet() {
   const box = document.createElement('div');
   box.className = 'sheet';
   box.innerHTML = `<div class="sheet-in"><b>Importuj zjazd</b>
-    <p class="dim">Plik GPX, KML albo TCX z apki, która nagrywała jazdę (Slopes, Strava, Ski Tracks, zegarek…). Sam znajdę w nim zjazdy i pominę wyciągi i postoje. Z GPS będą prędkość, trasa, rekordy tras i widok na górze 3D. Kątów i skrętów nie będzie, to mierzy tylko Snow.</p>
+    <p class="dim">Plik z apki, która nagrywała jazdę: phyphox (Excel albo CSV), GPX, KML, TCX (Slopes, Strava, zegarek…). Sam znajdę w nim zjazdy i pominę wyciągi i postoje. Z GPS będą prędkość, trasa, rekordy tras i widok na górze 3D. Kątów i skrętów nie będzie, to mierzy tylko Snow.</p>
     <label class="btn lime fpick-btn" id="impPick">Wybierz plik<input type="file" id="impFile"></label>
     ${n ? `<button class="btn" data-act="imp-gps">Ze śladu GPS z tego dnia: ${n} ${plural(n, ['zjazd', 'zjazdy', 'zjazdów'])}</button>` : ''}
     <div class="btns"><button class="btn ghost" data-act="imp-close">Anuluj</button></div></div>`;
@@ -905,7 +905,7 @@ async function saveImported(runs, src, name) {
 }
 async function importFile(file) {
   impBusy(true);
-  const pts = parseTrack(await file.text());
+  const { pts, approx } = await parseFile(file.name, await file.arrayBuffer(), file.lastModified);
   const runs = findRuns(pts);
   if (!runs.length) throw new Error('nie znalazłem w pliku zjazdu (min. 150 m jazdy i 25 m w dół stoku).');
   const d0 = dayKey(runs[0].t0);
@@ -928,7 +928,7 @@ async function importFile(file) {
   await loadDay();
   const n = fresh.length;
   log(`Import ${file.name}: ${n} ${plural(n, ['zjazd', 'zjazdy', 'zjazdów'])} (${days.join(', ')})`);
-  toast(`Dodano ${n} ${plural(n, ['zjazd', 'zjazdy', 'zjazdów'])}${runs.length > n ? `, ${runs.length - n} już było` : ''}`);
+  toast(`Dodano ${n} ${plural(n, ['zjazd', 'zjazdy', 'zjazdów'])}${runs.length > n ? `, ${runs.length - n} już było` : ''}${approx ? '. Godziny przybliżone: w pliku nie było czasu startu, liczę od zapisu pliku' : ''}`);
   go('day');
 }
 async function importFromGps() {
