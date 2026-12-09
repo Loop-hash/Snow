@@ -4,7 +4,7 @@
 // porównać metr po metrze (różnica czasu w każdym miejscu trasy).
 
 export const STEP = 10;            // co ile metrów próbkujemy ślad
-const ACC_MAX = 25;                // gorsze punkty GPS pomijamy
+const ACC_MAX = 40;                // gorsze punkty GPS pomijamy
 const GATE = 60;                   // start i koniec przejazdu muszą być tak blisko startu / końca trasy [m]
 const MEAN_MAX = 25;               // średnia odległość śladu od trasy [m]
 const MIN_LEN = 250;               // krótsze przejazdy nie tworzą tras
@@ -87,7 +87,10 @@ export function align(tr, ref) {
 export function runOnRoute(tr, route) {
   const L = (route.ref.length - 1) * STEP;
   const a = align(tr, route.ref);
-  const mean = a.reduce((x, p) => x + p[2], 0) / a.length;
+  // średnia tylko z punktów w obrębie trasy: dojazd przed startem i dalsza jazda za metą nie psują dopasowania
+  const inner = a.filter((p) => p[0] > STEP && p[0] < L - STEP);
+  if (inner.length < 3) return null;
+  const mean = inner.reduce((x, p) => x + p[2], 0) / inner.length;
   if (mean > MEAN_MAX) return null;
   // czas, w którym przejazd mija dane miejsce trasy (pierwszy raz, interpolacja)
   const n = route.ref.length;
@@ -129,17 +132,30 @@ export function matchRoute(tr, routes) {
   if (!tr) return null;
   let best = null;
   for (const r of routes) {
-    const P = proj(r.ref[0][0], r.ref[0][1]);
-    const d = (p, q) => { const a = P(p[0], p[1]); const b = P(q[0], q[1]); return Math.hypot(a[0] - b[0], a[1] - b[1]); };
-    const L = (r.ref.length - 1) * STEP;
-    if (tr.len < 0.6 * L || tr.len > 2.5 * L) continue;
-    // start przejazdu musi być w okolicy startu trasy (przejazd może zaczynać się wcześniej / kończyć później)
-    const near = tr.pts.findIndex((p) => d(p, r.ref[0]) < GATE);
-    if (near < 0) continue;
-    const res = runOnRoute({ pts: tr.pts.slice(near), len: tr.len }, r);
+    const res = fitRoute(tr, r);   // start w okolicy startu trasy; przejazd może zaczynać się wcześniej / kończyć później
     if (res && (!best || res.mean < best.res.mean)) best = { route: r, res };
   }
   return best;
+}
+
+// Przejazd to tylko kawałek tej trasy (np. zatrzymany w połowie albo z dziurą w GPS): prawie cały leży na niej
+export function partOf(tr, route) {
+  if (!tr) return false;
+  const a = align(tr, route.ref);
+  const on = a.filter((p) => p[2] < MEAN_MAX).length;
+  return a.length >= 3 && on >= 0.8 * a.length;
+}
+
+// Dopasowanie przejazdu (może zaczynać się wcześniej) do trasy; null gdy nie przejechał jej od bramki do bramki
+export function fitRoute(tr, r) {
+  if (!tr) return null;
+  const P = proj(r.ref[0][0], r.ref[0][1]);
+  const r0 = P(r.ref[0][0], r.ref[0][1]);
+  const L = (r.ref.length - 1) * STEP;
+  if (tr.len < 0.6 * L || tr.len > 4 * L) return null;
+  const near = tr.pts.findIndex((p) => { const q = P(p[0], p[1]); return Math.hypot(q[0] - r0[0], q[1] - r0[1]) < GATE; });
+  if (near < 0) return null;
+  return runOnRoute({ pts: tr.pts.slice(near), len: tr.len }, r);
 }
 
 export function canStartRoute(tr) {

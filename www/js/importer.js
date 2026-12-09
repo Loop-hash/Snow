@@ -78,7 +78,7 @@ export function fillSpeed(pts) {
 
 const MOVE = 2.5;      // m/s (9 km/h): szybciej niż marsz z deską
 const UP = 0.35;       // m/s w górę: wyciąg, nie zjazd
-const GAP = 30000;     // krótszy postój nie dzieli zjazdu
+const GAP = 180000;    // postój albo dziura w GPS do 3 min nie dzieli zjazdu, jeśli w międzyczasie nie było wyciągu
 const MIN_DUR = 20;    // s
 const MIN_DIST = 150;  // m
 const MIN_DROP = 25;   // m w pionie
@@ -110,7 +110,7 @@ function vert(pts) {
 
 // punkty -> zjazdy [{t0, t1, dur, dist, drop, vmax}]
 export function findRuns(pts) {
-  const P = pts.filter((p) => p.acc == null || p.acc <= 35).slice().sort((a, b) => a.t - b.t);
+  const P = pts.filter((p) => p.acc == null || p.acc <= 60).slice().sort((a, b) => a.t - b.t);
   if (P.length < 5) return [];
   if (P.some((p) => p.spd == null)) fillSpeed(P);
   const { alt, vz, hasAlt } = vert(P);

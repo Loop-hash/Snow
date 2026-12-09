@@ -351,6 +351,7 @@ async function onReport(d) {
 async function loadDay() {
   const [reps, pts, days] = await Promise.all([store.reportsOfDay(S.day), store.gpsOfDay(S.day), store.allDays()]);
   routeEvents(rdb.indexRuns(reps.filter((r) => r.t === 'run').sort((a, b) => a.tsr - b.tsr), pts, S.day));
+  if (store.getSetting('routeDirty', false)) rdb.rebuild().then((x) => { if (x) render(); }).catch((e) => log('Trasy: ' + e.message));
   S.pts = pts;
   S.sum = daySummary(reps, pts);
   S.sk = skateSummary(reps, pts, skOpts());
@@ -836,7 +837,7 @@ function routeSection(r) {
   const rt = rdb.routeOf(r.key);
   if (!rt) {
     return `<section class="card"><span class="h">Trasa</span><p class="dim">${settings.gps
-      ? 'Ten zjazd nie trafił do żadnej trasy: za krótki, słaby GPS albo nie przejechany od startu do mety.'
+      ? 'Ten zjazd nie ma czasu na trasie: to tylko jej kawałek (przerwany w połowie, dziura w GPS), jest za krótki albo GPS był za słaby.'
       : 'Trasy i rekordy liczą się ze śladu GPS. Włącz „Trasa GPS” w Ustawieniach.'}</p></section>`;
   }
   const me = rt.runs.find((x) => x.key === r.key);
@@ -897,10 +898,7 @@ async function saveImported(runs, src, name) {
     const rep = await store.putReport({ ...runReport(r, src, name), rx: Date.now() });
     days.add(rep.day);
   }
-  for (const day of [...days].sort()) {   // trasy i rekordy dla każdego dnia z importu
-    const reps = (await store.reportsOfDay(day)).filter((x) => x.t === 'run').sort((a, b) => a.tsr - b.tsr);
-    routeEvents(rdb.indexRuns(reps, await store.gpsOfDay(day), day));
-  }
+  await rdb.rebuild(true);   // trasy i rekordy od nowa: import mógł dodać dłuższy przejazd albo starsze dni
   return [...days].sort();
 }
 async function importFile(file) {
@@ -1459,7 +1457,7 @@ async function boot() {
     log('Pamięć: ' + e.message);
   }
   render();
-  rdb.backfill().then((n) => { if (n) { log(`Trasy: przypisano ${n} starych zjazdów`); render(); } }).catch((e) => log('Trasy: ' + e.message));
+  rdb.rebuild().then((ch2) => { if (ch2) { log(`Trasy przeliczone: ${rdb.routes().length}`); render(); } }).catch((e) => log('Trasy: ' + e.message));
   let lastToday = dayKey(Date.now());
   setInterval(() => {
     const today = dayKey(Date.now());
