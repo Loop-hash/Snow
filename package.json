@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "bundle": "esbuild src/plugins.js --bundle --format=iife --outfile=www/vendor/plugins.js --minify && node tools/fw_bundle.mjs",
-    "test": "node test/logic.test.mjs && node test/gory.test.mjs && python3 -m py_compile firmware/xiao/*.py",
+    "test": "node test/logic.test.mjs && node test/routes.test.mjs && node test/gory.test.mjs && python3 -m py_compile firmware/xiao/*.py",
     "serve": "cd www && python3 -m http.server 8124"
   },
   "dependencies": {

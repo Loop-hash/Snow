@@ -8,6 +8,8 @@ import { SnowLink, hasBle } from './ble.js';
 import { GpsLogger } from './gps.js';
 import { Coach } from './coach.js';
 import * as ch from './charts.js';
+import * as rdb from './routedb.js';
+import { LiveGhost, compare } from './routes.js';
 import { isNative, hasUpdater, currentBuild, checkUpdate, applyUpdate, markStarted, openInstallSettings, RELEASE_PAGE } from './updater.js';
 import { createMapa, EDITOR_URL } from './gory/mapa.js';
 import * as fw from './fw.js';
@@ -179,6 +181,7 @@ const link = new SnowLink({
 let gpsRefresh = 0;
 const gps = new GpsLogger({
   onLog: (t) => log(t),
+  onPoint: (p) => ghostPoint(p),
   // nowe punkty GPS: przelicz prędkości i dystans zjazdów (najwyżej co 30 s)
   onFlush: () => {
     if (S.view === 'settings' || S.view === 'map' || Date.now() - gpsRefresh < 30000) return;
@@ -244,6 +247,7 @@ async function onMessage(d) {
       break;
     case 'run_start':
       log(`${d.m === 'sk' ? 'Jazda na łyżwach się zaczęła' : 'Zjazd się zaczął'}${d.manual ? ' (ręcznie)' : ''}`);
+      if (d.m !== 'sk') ghostStart();
       break;
     case 'lap':
       log(`Kółko ${d.n}: ${fmtNum(d.dur, 0)} s, ${d.st} ${plural(d.st, ['krok', 'kroki', 'kroków'])}`);
@@ -329,6 +333,7 @@ async function onReport(d) {
   log(d.t === 'run' ? `Raport zjazdu: ${d.turns} skrętów, ${fmtDur(d.dur)}`
     : d.t === 'skate' ? `Raport jazdy na łyżwach: ${d.st} ${plural(d.st, ['krok', 'kroki', 'kroków'])}, ${d.lapn || 0} ${plural(d.lapn || 0, ['kółko', 'kółka', 'kółek'])}, ${fmtDur(d.dur)}`
     : d.t === 'jump' ? `Skok: lot ${fmtNum(d.air, 2)} s` : `Wywrotka (${fmtNum(d.imp, 1)} g)`);
+  if (d.t === 'run') ghostEnd();
   if (rep.day === S.day) await loadDay();
   if (fresh) {
     if (d.t === 'run') {
@@ -344,6 +349,8 @@ async function onReport(d) {
 
 async function loadDay() {
   const [reps, pts, days] = await Promise.all([store.reportsOfDay(S.day), store.gpsOfDay(S.day), store.allDays()]);
+  routeEvents(rdb.indexRuns(reps.filter((r) => r.t === 'run').sort((a, b) => a.tsr - b.tsr), pts, S.day));
+  S.pts = pts;
   S.sum = daySummary(reps, pts);
   S.sk = skateSummary(reps, pts, skOpts());
   S.peak = dayPeakG(reps);
@@ -353,6 +360,61 @@ async function loadDay() {
     const old = store.getSetting('skStride', null);
     if (!old || old.L !== L) store.setSetting('skStride', { L, cad: Math.round(S.sk.cadCal || 0) });
   }
+}
+
+// ---------- trasy, rekordy, duch ----------
+function routeEvents(evs) {
+  for (const e of evs) {
+    const t = fmtSec(e.time);
+    if (e.first) log(`Nowa trasa: ${e.route.name} (${t})`);
+    else if (e.record) {
+      log(`Rekord trasy ${e.route.name}: ${t}`);
+      toast(`Rekord trasy ${e.route.name}: ${t}`);
+      if (Date.now() - e.run.tsr < 10 * 60000) coach.say(`Nowy rekord trasy ${e.route.name}! ${secSay(e.time)}, o ${secSay(e.prevBest - e.time)} szybciej.`);
+    } else log(`${e.route.name}: ${t} (rekord ${fmtSec(e.route.best.time)})`);
+  }
+}
+const fmtSec = (x) => (x >= 60 ? `${Math.floor(x / 60)}:${fmtNum(x % 60, 1).padStart(4, '0')}` : `${fmtNum(x, 1)} s`);
+const secSay = (x) => (x >= 60 ? `${Math.floor(x / 60)} minuta ${Math.round(x % 60)} sekund` : `${fmtNum(x, 1)} sekundy`);
+const dtTxt = (d) => `${d > 0 ? '+' : d < 0 ? '−' : '±'}${fmtNum(Math.abs(d), 1)} s`;
+
+let ghost = null;
+let ghostSaid = 0;
+function ghostStart() {
+  const rs = rdb.routes();
+  ghost = rs.some((r) => r.best) ? new LiveGhost(rs) : null;
+  S.ghost = null;
+  ghostSaid = Date.now();
+}
+function ghostPoint(p) {
+  if (!ghost) return;
+  const st = ghost.push(p);
+  if (!st) return;
+  const first = !S.ghost;
+  S.ghost = st;
+  if (first) log(`Duch: ${st.route.name}, rekord ${fmtSec(st.best)}`);
+  updateGhost();
+  if (settings.coach && st.dt != null && Date.now() - ghostSaid > 20000) {
+    ghostSaid = Date.now();
+    const a = Math.abs(st.dt);
+    coach.say(a < 0.5 ? 'Równo z rekordem.' : `${fmtNum(a, a < 10 ? 1 : 0)} sekundy ${st.dt < 0 ? 'przed rekordem' : 'za rekordem'}.`);
+  }
+}
+function ghostEnd() {
+  ghost = null;
+  S.ghost = null;
+  updateGhost();
+}
+function updateGhost() {
+  const el = $('#ghostRow');
+  if (!el) return;
+  const g = S.ghost;
+  if (!g) { el.hidden = true; return; }
+  el.hidden = false;
+  const pct = Math.max(0, Math.min(100, (100 * g.s) / g.L));
+  el.innerHTML = `<span class="gh-n">${esc(g.route.name)}</span>
+    <span class="gh-bar"><i style="width:${pct.toFixed(0)}%"></i></span>
+    <b class="${g.dt == null ? '' : g.dt <= 0 ? 'ok' : 'bad'}">${g.dt == null ? 'start…' : dtTxt(g.dt)}</b>`;
 }
 
 // ---------- widok: Dzień ----------
@@ -378,6 +440,7 @@ function liveCard() {
       <div><small>skręty</small><b id="liveTurns">–</b></div>
       <div><small>prędkość</small><b id="liveSpeed">–</b></div>
     </div>
+    <div class="ghost-row" id="ghostRow" hidden></div>
   </section>`;
 }
 
@@ -737,10 +800,74 @@ function runView() {
       <div class="card stat"><small>cięte</small><b>${r.carve}%</b></div>
       <div class="card stat"><small>dystans</small><b>${r.dist > 50 ? fmtNum(r.dist / 1000, 2) + ' km' : '–'}</b></div>
     </div>
+    ${routeSection(r)}
     <section class="card tip"><span class="h">Wskazówka</span><p>${esc(runTip(r))}</p></section>
     <div class="btns end">${S.delRun === r.key
       ? `<span class="dim">Usunąć zjazd ${r.no} razem z jego skokami?</span><button class="btn red" data-act="run-del-yes">Usuń</button><button class="btn ghost" data-act="run-del-no">Nie</button>`
       : '<button class="btn small ghost" data-act="run-del">Usuń ten zjazd…</button>'}</div>`;
+}
+
+// ---------- trasa zjazdu: czas, miejsce, porównanie ----------
+function routeSection(r) {
+  const rt = rdb.routeOf(r.key);
+  if (!rt) {
+    return `<section class="card"><span class="h">Trasa</span><p class="dim">${settings.gps
+      ? 'Ten zjazd nie trafił do żadnej trasy: za krótki, słaby GPS albo nie przejechany od startu do mety.'
+      : 'Trasy i rekordy liczą się ze śladu GPS. Włącz „Trasa GPS” w Ustawieniach.'}</p></section>`;
+  }
+  const me = rt.runs.find((x) => x.key === r.key);
+  const n = rt.runs.length;
+  const place = rdb.rank(rt, r.key);
+  const isBest = rt.best && rt.best.key === r.key;
+  // z kim porównać: domyślnie rekord, a jeśli to rekord - drugi najlepszy; albo poprzedni przejazd
+  const sorted = rt.runs.slice().sort((a, b) => a.time - b.time);
+  const before = rt.runs.filter((x) => x.tsr < r.tsr).sort((a, b) => b.tsr - a.tsr)[0];
+  const opts = [];
+  if (!isBest && rt.best) opts.push(['best', 'rekord', rt.runs.find((x) => x.key === rt.best.key)]);
+  if (isBest && sorted[1]) opts.push(['second', 'drugi wynik', sorted[1]]);
+  if (before) opts.push(['prev', 'poprzedni', before]);
+  const sel = opts.find((o) => o[0] === S.cmpWith) || opts[0];
+  const other = sel && sel[2];
+  const cmp = other ? compare(me.tt, other.tt) : [];
+  const end = cmp.length ? cmp[cmp.length - 1][1] : 0;
+  return `<section class="card route">
+      <div class="row-between"><span class="h">Trasa</span><button class="btn small ghost" data-act="routes">Wszystkie trasy</button></div>
+      <div class="rt-head">
+        <div><b class="rt-name" data-act="rt-rename" data-id="${esc(rt.id)}">${esc(rt.name)} ✎</b>
+          <small class="dim">${fmtNum(rdb.routeLen(rt) / 1000, 2)} km · ${n} ${plural(n, ['przejazd', 'przejazdy', 'przejazdów'])}</small></div>
+        <div class="rt-time"><span class="big">${fmtSec(me.time)}</span>
+          <small class="${isBest ? 'ok' : 'dim'}">${isBest ? (n > 1 ? '★ rekord trasy' : 'pierwszy przejazd') : `${place}. miejsce · rekord ${fmtSec(rt.best.time)}`}</small></div>
+      </div>
+      ${other ? `<div class="row-between cmp-head"><span class="dim">Porównanie z:</span>
+        <div class="seg">${opts.map((o) => `<button class="${o === sel ? 'on' : ''}" data-act="cmp" data-v="${o[0]}">${o[1]}</button>`).join('')}</div></div>
+        ${ch.ghostChart(cmp, rdb.routeLen(rt))}
+        <p class="dim">${end < 0 ? `Szybciej o ${fmtNum(-end, 1)} s` : end > 0 ? `Wolniej o ${fmtNum(end, 1)} s` : 'Równo'} niż ${sel[1]} (${fmtSec(other.time)}, ${esc(other.day.slice(8))}.${esc(other.day.slice(5, 7))}). Zielone to odcinki, na których zyskiwałeś.</p>` : ''}
+    </section>`;
+}
+
+function routesView() {
+  const rs = rdb.routes().slice().sort((a, b) => b.runs.length - a.runs.length);
+  const open = rs.find((x) => x.id === S.routeId);
+  const head = `<header class="top"><div class="top-l">
+        <button class="sq" data-act="${open ? 'route-close' : 'go'}" data-view="run" aria-label="Wróć"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M15 18l-6-6 6-6"/></svg></button>
+        <div><span class="sub">${open ? 'trasa' : 'ze śladu GPS'}</span><h1>${open ? esc(open.name) : 'Trasy i rekordy'}</h1></div></div></header>`;
+  if (!rs.length) return head + '<section class="card empty"><b>Jeszcze nie ma tras</b><p>Trasa powstaje z pierwszego zjazdu z dobrym GPS (od 250 m). Każdy kolejny przejazd tą samą drogą trafia do niej i walczy o rekord.</p></section>';
+  if (open) {
+    const runs = open.runs.slice().sort((a, b) => a.time - b.time);
+    return head + `<section class="card list">
+      <div class="row-between"><span class="h">${fmtNum(rdb.routeLen(open) / 1000, 2)} km · ${runs.length} ${plural(runs.length, ['przejazd', 'przejazdy', 'przejazdów'])}</span>
+        <button class="btn small ghost" data-act="rt-rename" data-id="${esc(open.id)}">Zmień nazwę</button></div>
+      ${runs.map((x, i) => `<button class="run-row" data-act="open-route-run" data-key="${esc(x.key)}" data-day="${esc(x.day)}">
+        <span class="no">${i + 1}</span>
+        <span class="rr"><b>${fmtSec(x.time)}${i === 0 ? ' ★' : ''}</b><small>${esc(x.day.slice(8))}.${esc(x.day.slice(5, 7))} · ${fmtClock(x.tsr)}</small></span>
+        <span class="tags"><i style="color:${i ? '#FF6F6F' : '#D4F56A'}">${i ? '+' + fmtNum(x.time - runs[0].time, 1) + ' s' : 'rekord'}</i></span>
+      </button>`).join('')}</section>`;
+  }
+  return head + `<section class="card list">${rs.map((x) => `<button class="run-row" data-act="route-open" data-id="${esc(x.id)}">
+      <span class="no">${x.runs.length}</span>
+      <span class="rr"><b>${esc(x.name)}</b><small>${fmtNum(rdb.routeLen(x) / 1000, 2)} km · ostatnio ${esc(x.runs[x.runs.length - 1].day.slice(8))}.${esc(x.runs[x.runs.length - 1].day.slice(5, 7))}</small></span>
+      <span class="tags"><i style="color:#D4F56A">${x.best ? fmtSec(x.best.time) : '–'}</i></span>
+    </button>`).join('')}</section>`;
 }
 
 // ---------- Mapa (góry) ----------
@@ -891,8 +1018,8 @@ function settingsView() {
 function render() {
   const v = $('#view');
   if (S.view === 'run' && S.mode === 'skate' && S.sk && S.sk.count) S.view = 'skate';
-  v.innerHTML = S.view === 'run' ? runView() : S.view === 'skate' ? skateView() : S.view === 'settings' ? settingsView() : S.view === 'map' ? mapa.view(snowChip()) : dayView();
-  document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.view === S.view || (b.dataset.view === 'run' && S.view === 'skate')));
+  v.innerHTML = S.view === 'run' ? runView() : S.view === 'routes' ? routesView() : S.view === 'skate' ? skateView() : S.view === 'settings' ? settingsView() : S.view === 'map' ? mapa.view(snowChip()) : dayView();
+  document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.view === S.view || (b.dataset.view === 'run' && (S.view === 'skate' || S.view === 'routes'))));
   const tl = document.querySelector('.tabs button[data-view="run"] span');
   if (tl) tl.textContent = S.mode === 'skate' ? 'Jazda' : 'Zjazd';
   if (S.view === 'day') updateLive();
@@ -935,6 +1062,32 @@ async function onAct(el) {
     return go('run');
   }
   if (a === 'open-sk') { S.skKey = el.dataset.key; return go('skate'); }
+  if (a === 'routes') { S.routeId = null; return go('routes'); }
+  if (a === 'route-open') { S.routeId = el.dataset.id; return render(); }
+  if (a === 'route-close') { S.routeId = null; return render(); }
+  if (a === 'cmp') { S.cmpWith = el.dataset.v; return render(); }
+  if (a === 'rt-rename') {
+    S.renaming = el.dataset.id;
+    const r = rdb.routes().find((x) => x.id === S.renaming);
+    const box = document.createElement('div');
+    box.className = 'sheet';
+    box.innerHTML = `<div class="sheet-in"><b>Nazwa trasy</b><input id="rtName" type="text" maxlength="40" value="${esc(r ? r.name : '')}">
+      <div class="btns"><button class="btn lime" data-act="rt-name-ok">Zapisz</button><button class="btn ghost" data-act="rt-name-no">Anuluj</button></div></div>`;
+    document.body.appendChild(box);
+    setTimeout(() => { const i = $('#rtName'); if (i) { i.focus(); i.select(); } }, 50);
+    return undefined;
+  }
+  if (a === 'rt-name-ok' || a === 'rt-name-no') {
+    const v = ($('#rtName') || {}).value;
+    if (a === 'rt-name-ok' && v && v.trim()) rdb.rename(S.renaming, v.trim());
+    document.querySelectorAll('.sheet').forEach((x) => x.remove());
+    return render();
+  }
+  if (a === 'open-route-run') {
+    S.day = el.dataset.day; S.runKey = el.dataset.key; S.routeId = null;
+    await loadDay();
+    return go('run');
+  }
   if (a === 'sk-step') { if (el.dataset.key) S.skKey = el.dataset.key; return render(); }
   if (a === 'sk-del') { S.delSk = S.skKey; return render(); }
   if (a === 'sk-del-no') { S.delSk = null; return render(); }
@@ -975,6 +1128,7 @@ async function onAct(el) {
     const t0 = r.tsr - 5000, t1 = r.tsr + (r.dur || 0) * 1000 + 5000;
     const extra = (await store.reportsOfDay(S.day)).filter((x) => (x.t === 'jump' || x.t === 'crash') && x.tsr >= t0 && x.tsr <= t1).map((x) => x.key);
     await store.deleteReports([r.key, ...extra]);
+    rdb.removeRuns([r.key]);
     const i = s0.runs.indexOf(r), nb = s0.runs[i + 1] || s0.runs[i - 1];
     await loadDay();
     log(`Usunięto zjazd ${r.no}`); toast(`Usunięto zjazd ${r.no}`);
@@ -1191,6 +1345,7 @@ async function boot() {
     log('Pamięć: ' + e.message);
   }
   render();
+  rdb.backfill().then((n) => { if (n) { log(`Trasy: przypisano ${n} starych zjazdów`); render(); } }).catch((e) => log('Trasy: ' + e.message));
   setInterval(() => {
     const today = dayKey(Date.now());
     if (S.view === 'day') updateLive();
@@ -1210,5 +1365,5 @@ async function boot() {
 }
 
 boot();
-window.__snow = { S, link, onMessage, flashSnow };   // do testów
+window.__snow = { S, link, onMessage, flashSnow, ghostStart, ghostPoint, render, go };   // do testów
 void RELEASE_PAGE;

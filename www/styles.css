@@ -220,3 +220,19 @@ a { color: var(--toe); }
   .pk-o { animation: pkdrop .45s cubic-bezier(.3, 1.5, .5, 1) both; }
   @keyframes pkdrop { from { transform: translateY(-40px); opacity: 0; } to { transform: none; opacity: 1; } }
 }
+
+/* trasy, rekordy, duch */
+.ghost-row { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 14px; }
+.ghost-row .gh-n { color: var(--dim); max-width: 38%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ghost-row .gh-bar { flex: 1; height: 6px; border-radius: 99px; background: var(--card2); overflow: hidden; }
+.ghost-row .gh-bar i { display: block; height: 100%; background: var(--toe); }
+.ghost-row b { font-size: 18px; white-space: nowrap; }
+.ok { color: var(--lime); } .bad { color: var(--heel); }
+.route .rt-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; margin: 8px 0 4px; }
+.route .rt-head > div { display: flex; flex-direction: column; gap: 2px; }
+.route .rt-name { cursor: pointer; }
+.route .rt-time { align-items: flex-end; text-align: right; }
+.route .cmp-head { margin: 10px 0 4px; }
+.sheet { position: fixed; inset: 0; background: rgba(0, 0, 0, .55); display: flex; align-items: flex-end; z-index: 50; }
+.sheet-in { width: 100%; background: var(--card); border-radius: 20px 20px 0 0; padding: 20px max(5vw, 16px) 28px; display: flex; flex-direction: column; gap: 12px; }
+.sheet-in input { min-height: 46px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--text); padding: 0 12px; font: 600 16px Manrope, sans-serif; }

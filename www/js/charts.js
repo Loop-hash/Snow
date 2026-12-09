@@ -203,3 +203,25 @@ export function cadChart(s) {
     <text x="${W}" y="186" text-anchor="end" fill="${C.dim}" font-size="10" font-weight="600" font-family="Manrope">${fmtDur(dur)}</text>
   </svg>`;
 }
+
+// Porównanie przejazdów: różnica czasu wzdłuż trasy (ujemna = szybciej niż porównywany)
+export function ghostChart(cmp, L) {
+  const W = 330; const top = 14; const bot = 150; const mid = (top + bot) / 2;
+  if (!cmp.length) return '';
+  const m = Math.max(1, ...cmp.map((p) => Math.abs(p[1])));
+  const X = (s) => r1((s / Math.max(1, L)) * W);
+  const Y = (d) => r1(mid - (d / m) * (mid - top));            // wolniej (plus) w górę
+  const line = cmp.map((p, i) => `${i ? 'L' : 'M'}${X(p[0])} ${Y(p[1])}`).join(' ');
+  const area = (sign) => `M${X(cmp[0][0])} ${mid} ` + cmp.map((p) => `L${X(p[0])} ${Y(sign * p[1] > 0 ? p[1] : 0)}`).join(' ') + ` L${X(cmp[cmp.length - 1][0])} ${mid} Z`;
+  const end = cmp[cmp.length - 1][1];
+  return `<svg viewBox="0 0 ${W} 186" width="100%" role="img" aria-label="Różnica czasu wzdłuż trasy">
+    <path d="${area(-1)}" fill="${C.lime}" opacity=".22"/>
+    <path d="${area(1)}" fill="${C.heel}" opacity=".22"/>
+    <line x1="0" y1="${mid}" x2="${W}" y2="${mid}" stroke="${C.line}" stroke-width="1"/>
+    <path d="${line}" fill="none" stroke="${end <= 0 ? C.lime : C.heel}" stroke-width="2.5" stroke-linejoin="round"/>
+    <text x="2" y="${top + 2}" fill="${C.heel}" font-size="10" font-weight="700" font-family="Manrope">+${fmtNum(m, 1)} s wolniej</text>
+    <text x="2" y="${bot + 2}" fill="${C.lime}" font-size="10" font-weight="700" font-family="Manrope">−${fmtNum(m, 1)} s szybciej</text>
+    <text x="0" y="182" fill="${C.dim}" font-size="10" font-weight="600" font-family="Manrope">start</text>
+    <text x="${W}" y="182" text-anchor="end" fill="${C.dim}" font-size="10" font-weight="600" font-family="Manrope">meta · ${fmtNum(L / 1000, 2)} km</text>
+  </svg>`;
+}
