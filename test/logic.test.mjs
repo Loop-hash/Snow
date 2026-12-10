@@ -128,7 +128,7 @@ console.log('logic: OK');
   assert.deepEqual(roastDay(s, '2026-12-12', 0, true), a, 'ten sam dzień = te same obelgi');
   assert.notDeepEqual(roastDay(s, '2026-12-12', 1, true), a, 'jeszcze raz = inne');
   const soft = roastDay(s, '2026-12-12', 0, false).join(' ');
-  assert.ok(!/kurw|chuj|jeb|gnoj|dupę|gówno|pierd/i.test(soft), 'łagodnie bez przekleństw: ' + soft);
+  assert.ok(!/kurw|chuj|jeb|gnoj|dup|gówno|pierd|sra|kibl/i.test(soft), 'łagodnie bez przekleństw: ' + soft);
   assert.equal(roastDay({ count: 0 }, 'x').length, 0);
   assert.ok(roastRun({ maxT: 50, maxH: 30, turns: 10, carve: 10, tsr: 5000 }).length > 5);
   for (let k = 0; k < 30; k++) for (const t of roastDay(s, 'd' + k, k, false)) assert.ok(!/kurw|chuj|jeb/i.test(t));

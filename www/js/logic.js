@@ -385,65 +385,104 @@ export function dayPeakG(reports) {
 // ---------- Obelgi dnia: Snow analizuje, co zjebałeś, i cię bluzga ----------
 // Każda reguła patrzy na dane z dnia; [bez cenzury, łagodnie]. Wybór stały dla dnia (ziarno), "jeszcze raz" losuje dalej.
 const R = (n) => Math.round(n);
+// [bez cenzury, łagodnie]
 const ROASTS = [
-  { w: 5, ok: (s) => s.imu && s.avgT && s.avgH && s.avgT - s.avgH >= 5, t: (s) => [
-    [`Pięta ${R(s.avgH)}°, palce ${R(s.avgT)}°. Na pięcie siadasz jak dziadek na leżaku. Kolana zginaj, nie dupę wypinaj.`, `Pięta ${R(s.avgH)}°, palce ${R(s.avgT)}°. Na pięcie siadasz jak dziadek na leżaku. Kolana, nie biodra.`],
-    [`Średnio ${R(s.avgT - s.avgH)}° mniej na pięcie. Twoja pięta ma depresję i nikt jej nie pomaga.`, `Średnio ${R(s.avgT - s.avgH)}° mniej na pięcie. Twoja pięta potrzebuje terapii.`],
+  { w: 6, ok: (s) => s.imu && s.avgT && s.avgH && s.avgT - s.avgH >= 5, t: (s) => [
+    [`Pięta ${R(s.avgH)}°, palce ${R(s.avgT)}°. Na pięcie siadasz jak dziadek na sedesie po bigosie. Kolana zginaj, kurwa, nie dupę wypinaj.`, `Pięta ${R(s.avgH)}°, palce ${R(s.avgT)}°. Na pięcie siadasz jak dziadek na leżaku. Kolana, nie biodra.`],
+    [`${R(s.avgT - s.avgH)}° różnicy między palcami a piętą. Masz jedną nogę od snowboardzisty, a drugą od manekina z Decathlonu.`, `${R(s.avgT - s.avgH)}° różnicy między stronami. Jedna noga jeździ, druga się przygląda.`],
+    [`Pięta ${R(s.avgH)}°. Tak płasko to leżą tylko twoje szanse na sponsora.`, `Pięta ${R(s.avgH)}°. Tak płasko leżą tylko twoje szanse na sponsora.`],
   ] },
   { w: 3, ok: (s) => s.imu && s.avgT && s.avgH && s.avgH - s.avgT >= 5, t: (s) => [
     [`Palce ${R(s.avgT)}°, pięta ${R(s.avgH)}°. Odwrotnie niż wszyscy. Nawet słabą stronę masz pojebaną.`, `Palce słabsze od pięty o ${R(s.avgH - s.avgT)}°. Nawet słabą stronę masz nietypową.`],
   ] },
-  { w: 4, ok: (s) => s.imu && s.turns >= 20 && s.carvePct < 30, t: (s) => [
-    [`${s.carvePct}% ciętych skrętów. Reszta to ślizganie jak mop po stołówce.`, `${s.carvePct}% ciętych skrętów. Reszta to zamiatanie stoku.`],
-    [`${s.turns - s.carved} skrętów ześlizgniętych. Ratrak dziękuje za pomoc w wyrównywaniu trasy, kurwa.`, `${s.turns - s.carved} skrętów ześlizgniętych. Ratrak dziękuje za pomoc.`],
+  { w: 5, ok: (s) => s.imu && s.turns >= 20 && s.carvePct < 30, t: (s) => [
+    [`${s.carvePct}% ciętych skrętów. Reszta to ślizganie jak mop po stołówce w podstawówce.`, `${s.carvePct}% ciętych skrętów. Reszta to zamiatanie stoku.`],
+    [`${s.turns - s.carved} skrętów ześlizgniętych. Ratrak dzwonił, pyta, czy chcesz etat, bo i tak robisz za niego robotę, kurwa.`, `${s.turns - s.carved} skrętów ześlizgniętych. Ratrak pyta, czy chcesz etat.`],
+    [`Carving ${s.carvePct}%. Tyle to ma zawartość mięsa parówka z Biedronki.`, `Carving ${s.carvePct}%. Tyle mięsa jest w tanich parówkach.`],
+    [`${s.carvePct}% ciętych. Zbudowałeś własny tracker z żyroskopem, żeby się dowiedzieć, że nie umiesz jeździć. Inżynieria, kurwa.`, `${s.carvePct}% ciętych. Zbudowałeś tracker, żeby się dowiedzieć, że nie umiesz jeździć. Inżynieria.`],
   ] },
   { w: 2, ok: (s) => s.imu && s.turns >= 20 && s.carvePct >= 70, t: (s) => [
-    [`${s.carvePct}% ciętych. Kurwa. Nie mam się do czego przyczepić. Na razie.`, `${s.carvePct}% ciętych. Nie mam się do czego przyczepić. Na razie.`],
+    [`${s.carvePct}% ciętych. Kurwa. Nie mam się do czego przyczepić. Na razie. Jutro i tak spierdolisz.`, `${s.carvePct}% ciętych. Nie mam się do czego przyczepić. Na razie.`],
   ] },
-  { w: 5, ok: (s) => s.crashes >= 1, t: (s) => [
-    [`${s.crashes} ${plural(s.crashes, ['gleba', 'gleby', 'gleb'])}. Śnieg już cię zna po imieniu i ma cię dość.`, `${s.crashes} ${plural(s.crashes, ['upadek', 'upadki', 'upadków'])}. Śnieg już cię zna po imieniu.`],
-    [`${s.crashes} ${plural(s.crashes, ['wywrotka', 'wywrotki', 'wywrotek'])}. Jeździsz na desce czy na dupie? Bo statystyki mówią, że różnie.`, `${s.crashes} ${plural(s.crashes, ['wywrotka', 'wywrotki', 'wywrotek'])}. Deska czy sanki? Statystyki mówią, że różnie.`],
+  { w: 6, ok: (s) => s.crashes >= 1, t: (s) => [
+    [`${s.crashes} ${plural(s.crashes, ['gleba', 'gleby', 'gleb'])}. Śnieg zna cię już po imieniu i złożył zakaz zbliżania się.`, `${s.crashes} ${plural(s.crashes, ['upadek', 'upadki', 'upadków'])}. Śnieg zna cię już po imieniu.`],
+    [`${s.crashes} ${plural(s.crashes, ['wywrotka', 'wywrotki', 'wywrotek'])}. Jeździsz na desce czy na dupie? Bo dupa ma lepsze statystyki.`, `${s.crashes} ${plural(s.crashes, ['wywrotka', 'wywrotki', 'wywrotek'])}. Deska czy sanki? Sanki mają lepsze statystyki.`],
+    [`${s.crashes} ${plural(s.crashes, ['gleba', 'gleby', 'gleb'])}. Ludzie z wyciągu nagrywali. Jesteś contentem, tylko nie takim, jak myślisz.`, `${s.crashes} ${plural(s.crashes, ['upadek', 'upadki', 'upadków'])}. Ludzie z wyciągu nagrywali. Jesteś contentem.`],
   ] },
-  { w: 3, ok: (s) => !s.crashes && s.count >= 6, t: () => [
-    ['Zero gleb przez cały dzień. Czyli niczego nowego nie spróbowałeś, cykorze.', 'Zero upadków przez cały dzień. Czyli niczego nowego nie spróbowałeś.'],
+  { w: 4, ok: (s) => !s.crashes && s.count >= 5, t: () => [
+    ['Zero gleb przez cały dzień. Czyli niczego nie próbowałeś, cykorze. Jeździsz jak ktoś, kto czyta regulamin stoku dla przyjemności.', 'Zero upadków przez cały dzień. Czyli niczego nowego nie spróbowałeś.'],
+    ['Ani jednej gleby. Bezpiecznie, nudno, przewidywalnie. Jak twoje życie.', 'Ani jednego upadku. Bezpiecznie, nudno, przewidywalnie.'],
   ] },
-  { w: 4, ok: (s) => s.vmax > 5 && s.vmax < 32, t: (s) => [
-    [`Max ${R(s.vmax)} km/h. Wyprzedziłby cię przedszkolak w kasku z uszami.`, `Max ${R(s.vmax)} km/h. Wyprzedziłby cię przedszkolak w kasku z uszami.`],
-    [`${R(s.vmax)} km/h na liczniku. Hulajnogą po chodniku jeździsz szybciej, gnoju.`, `${R(s.vmax)} km/h na liczniku. Hulajnogą jeździsz szybciej.`],
+  { w: 5, ok: (s) => s.vmax > 5 && s.vmax < 32, t: (s) => [
+    [`Max ${R(s.vmax)} km/h. Wyprzedził cię przedszkolak w kasku z uszami i jeszcze ci pomachał.`, `Max ${R(s.vmax)} km/h. Wyprzedził cię przedszkolak w kasku z uszami.`],
+    [`${R(s.vmax)} km/h. Hulajnogą elektryczną po chodniku jeździsz szybciej, gnoju.`, `${R(s.vmax)} km/h. Hulajnogą jeździsz szybciej.`],
+    [`${R(s.vmax)} km/h. Krzesełko na wyciągu jedzie z tobą łeb w łeb, a ono się nawet nie stara.`, `${R(s.vmax)} km/h. Krzesełko na wyciągu jedzie z tobą łeb w łeb.`],
   ] },
-  { w: 2, ok: (s) => s.vmax >= 60, t: (s) => [
-    [`${R(s.vmax)} km/h. Odważnie jak na kogoś, kto skręca na pięcie jak na ostatnią chwilę. Szpital w Szczyrku już szykuje łóżko.`, `${R(s.vmax)} km/h. Odważnie jak na kogoś, kto skręca na pięcie w ostatniej chwili.`],
+  { w: 3, ok: (s) => s.vmax >= 32 && s.vmax < 60, t: (s) => [
+    [`${R(s.vmax)} km/h max. Ani szybko, ani wolno. Idealnie przeciętnie, jak wszystko, co robisz.`, `${R(s.vmax)} km/h max. Idealnie przeciętnie.`],
   ] },
-  { w: 3, ok: (s) => s.count >= 3 && !s.jumps, t: () => [
-    ['Ani jednego skoku. Grawitacja wygrała walkowerem, a ty nawet nie wyszedłeś na boisko.', 'Ani jednego skoku. Grawitacja wygrała walkowerem.'],
+  { w: 3, ok: (s) => s.vmax >= 60, t: (s) => [
+    [`${R(s.vmax)} km/h. Odważnie jak na kogoś, kto na pięcie siada jak na kiblu. Ortopeda w Szczyrku już grzeje gips.`, `${R(s.vmax)} km/h. Odważnie jak na kogoś z taką piętą. Ortopeda już grzeje gips.`],
   ] },
-  { w: 4, ok: (s) => s.jumps && s.air > 0 && s.air < 0.35, t: (s) => [
-    [`Najdłuższy lot ${fmtNum(s.air, 2)} s. Pierdnięcie trwa dłużej.`, `Najdłuższy lot ${fmtNum(s.air, 2)} s. Kichnięcie trwa dłużej.`],
+  { w: 4, ok: (s) => s.count >= 3 && !s.jumps, t: () => [
+    ['Ani jednego skoku. Grawitacja wygrała walkowerem, a ty nawet nie wyszedłeś z szatni.', 'Ani jednego skoku. Grawitacja wygrała walkowerem.'],
+    ['Zero skoków. Twoja deska jeszcze nigdy nie widziała nieba. Smutne życie ma ta deska.', 'Zero skoków. Twoja deska jeszcze nie widziała nieba.'],
   ] },
-  { w: 3, ok: (s) => s.count >= 1 && s.count <= 3, t: (s) => [
-    [`${s.count} ${plural(s.count, ['zjazd', 'zjazdy', 'zjazdów'])} na cały dzień. Więcej czasu spędziłeś w kolejce do kibla niż na stoku.`, `${s.count} ${plural(s.count, ['zjazd', 'zjazdy', 'zjazdów'])} na cały dzień. Karnet się nie zwrócił.`],
+  { w: 5, ok: (s) => s.jumps && s.air > 0 && s.air < 0.35, t: (s) => [
+    [`Najdłuższy lot ${fmtNum(s.air, 2)} s. Pierdnięcie trwa dłużej i wyżej leci.`, `Najdłuższy lot ${fmtNum(s.air, 2)} s. Kichnięcie trwa dłużej.`],
+    [`${s.jumps} ${plural(s.jumps, ['skok', 'skoki', 'skoków'])}, max ${fmtNum(s.air, 2)} s w powietrzu. To nie skoki, to czkawka.`, `${s.jumps} ${plural(s.jumps, ['skok', 'skoki', 'skoków'])}, max ${fmtNum(s.air, 2)} s. To nie skoki, to czkawka.`],
+  ] },
+  { w: 3, ok: (s) => s.jumps && s.air >= 0.35 && s.air < 0.8, t: (s) => [
+    [`Lot ${fmtNum(s.air, 2)} s. Ptaki się nie boją, spokojnie.`, `Lot ${fmtNum(s.air, 2)} s. Ptaki się nie boją.`],
+  ] },
+  { w: 4, ok: (s) => s.count >= 1 && s.count <= 3, t: (s) => [
+    [`${s.count} ${plural(s.count, ['zjazd', 'zjazdy', 'zjazdów'])} na cały dzień. Dłużej siedziałeś na kiblu w knajpie niż na desce.`, `${s.count} ${plural(s.count, ['zjazd', 'zjazdy', 'zjazdów'])} na cały dzień. Karnet się nie zwrócił.`],
+    [`${s.count} ${plural(s.count, ['zjazd', 'zjazdy', 'zjazdów'])}. Za karnet zapłaciłeś więcej za zjazd niż za kebaba z frytkami. Gratuluję zarządzania finansami.`, `${s.count} ${plural(s.count, ['zjazd', 'zjazdy', 'zjazdów'])}. Jeden zjazd kosztował cię więcej niż kebab.`],
   ] },
   { w: 2, ok: (s) => s.count >= 15, t: (s) => [
-    [`${s.count} zjazdów. Jutro nogi będą cię nienawidzić i dobrze ci tak.`, `${s.count} zjazdów. Jutro nogi będą cię nienawidzić.`],
+    [`${s.count} zjazdów. Jutro nogi będą cię nienawidzić i mają rację.`, `${s.count} zjazdów. Jutro nogi będą cię nienawidzić.`],
   ] },
-  { w: 3, ok: (s) => s.imu && s.maxH > 0 && s.maxH < 25, t: (s) => [
-    [`Najmocniej na pięcie ${R(s.maxH)}°. Tyle to się przechyla szafka w Ikei, jak ją źle skręcisz.`, `Najmocniej na pięcie ${R(s.maxH)}°. Tyle to się przechyla krzywo skręcona szafka.`],
+  { w: 4, ok: (s) => s.imu && s.maxH > 0 && s.maxH < 25, t: (s) => [
+    [`Najmocniej na pięcie ${R(s.maxH)}°. Tyle to się przechyla szafka z Ikei, jak ją skręcasz bez instrukcji. Czyli tak jak jeździsz.`, `Najmocniej na pięcie ${R(s.maxH)}°. Tyle przechyla się krzywo skręcona szafka.`],
   ] },
   { w: 2, ok: (s) => s.record && s.record.deg >= 40, t: (s) => [
-    [`Rekord ${R(s.record.deg)}° w zjeździe ${s.record.run}. Raz ci wyszło, nie przyzwyczajaj się, frajerze.`, `Rekord ${R(s.record.deg)}° w zjeździe ${s.record.run}. Raz ci wyszło, nie przyzwyczajaj się.`],
+    [`Rekord ${R(s.record.deg)}° w zjeździe ${s.record.run}. Ślepej kurze ziarno. Nie przyzwyczajaj się, frajerze.`, `Rekord ${R(s.record.deg)}° w zjeździe ${s.record.run}. Ślepej kurze ziarno.`],
   ] },
   { w: 3, ok: (s) => s.gmax >= 2.5, t: (s) => [
-    [`${fmtNum(s.gmax, 1)} g. Deska to przeżyła. Twoje kolana będą o tym opowiadać wnukom.`, `${fmtNum(s.gmax, 1)} g. Deska przeżyła. Kolana zapamiętają.`],
+    [`${fmtNum(s.gmax, 1)} g. Deska to przeżyła. Twoje kolana napiszą o tym wspomnienia, rozdział „Dlaczego on”.`, `${fmtNum(s.gmax, 1)} g. Deska przeżyła. Kolana zapamiętają.`],
   ] },
-  { w: 3, ok: (s) => s.count >= 1 && !s.imu, t: () => [
-    ['Snowa dziś na desce nie było. Pewnie się wstydził, że go z tobą zobaczą.', 'Snowa dziś na desce nie było. Pewnie się wstydził.'],
+  { w: 2, ok: (s) => s.gmax > 0 && s.gmax < 1.6, t: (s) => [
+    [`Max ${fmtNum(s.gmax, 1)} g. Mocniej cię wgniata w fotel, jak tramwaj rusza.`, `Max ${fmtNum(s.gmax, 1)} g. Tramwaj przy ruszaniu daje więcej.`],
+  ] },
+  { w: 4, ok: (s) => s.count >= 1 && !s.imu, t: () => [
+    ['Snowa dziś na desce nie było. Wstydził się, że go z tobą zobaczą. Rozumiem go.', 'Snowa dziś na desce nie było. Pewnie się wstydził.'],
+    ['Jechałeś z samym telefonem. Snow siedział w domu i oglądał lepszych riderów na YouTubie.', 'Jechałeś z samym telefonem. Snow został w domu i oglądał lepszych.'],
   ] },
   { w: 2, ok: (s) => s.imu && s.symmetry >= 90 && s.turns >= 20, t: (s) => [
-    [`Symetria ${s.symmetry}%. Równo chujowo na obie strony, to też jakaś umiejętność.`, `Symetria ${s.symmetry}%. Równo na obie strony. Równo przeciętnie, ale równo.`],
+    [`Symetria ${s.symmetry}%. Równo chujowo na obie strony. To też jakaś umiejętność.`, `Symetria ${s.symmetry}%. Równo przeciętnie na obie strony.`],
   ] },
-  { w: 1, ok: (s) => s.count >= 1, t: (s) => [
-    [`${fmtNum(s.dist / 1000, 1)} km zjazdu. Ja bym ci nawet roweru nie pożyczył.`, `${fmtNum(s.dist / 1000, 1)} km zjazdu. Mogło być gorzej. Nie wiem jak, ale mogło.`],
-    ['Widziałem gorszych. Na filmach o tym, czego nie robić.', 'Widziałem gorszych. Na filmach instruktażowych, w części „błędy”.'],
+  { w: 3, ok: (s) => s.avgV > 0 && s.avgV < 18, t: (s) => [
+    [`Średnio ${R(s.avgV)} km/h. Spacer z psem ma lepsze tempo, a pies przynajmniej ma frajdę.`, `Średnio ${R(s.avgV)} km/h. Spacer z psem ma lepsze tempo.`],
+  ] },
+  { w: 3, ok: (s) => s.tpm > 0 && s.tpm < 12 && s.turns >= 10, t: (s) => [
+    [`${R(s.tpm)} skrętów na minutę. Jedziesz na krechę jak ktoś, komu zepsuły się hamulce i rozum.`, `${R(s.tpm)} skrętów na minutę. Jedziesz prosto jak po sznurku.`],
+  ] },
+  { w: 3, ok: (s) => s.tpm >= 35, t: (s) => [
+    [`${R(s.tpm)} skrętów na minutę. Wiercisz się jak pies, co chce srać. Zdecyduj się na jedną stronę.`, `${R(s.tpm)} skrętów na minutę. Wiercisz się jak pies przed spacerem.`],
+  ] },
+  { w: 3, ok: (s) => s.firstH >= 12, t: (s) => [
+    [`Pierwszy zjazd o ${s.firstH}:${String(s.firstM).padStart(2, '0')}. Rano śnieg był idealny. Ty byłeś w łóżku, leniwy chuju.`, `Pierwszy zjazd o ${s.firstH}:${String(s.firstM).padStart(2, '0')}. Najlepszy śnieg przespałeś.`],
+  ] },
+  { w: 3, ok: (s) => s.gapMin >= 45, t: (s) => [
+    [`Najdłuższa przerwa ${R(s.gapMin)} min. Przyjechałeś na stok czy na grzańca?`, `Najdłuższa przerwa ${R(s.gapMin)} min. Przyjechałeś na stok czy do knajpy?`],
+  ] },
+  { w: 2, ok: (s) => s.rideMin > 0 && s.dayMin > 0 && s.rideMin / s.dayMin < 0.15 && s.count >= 3, t: (s) => [
+    [`Jechałeś ${R(s.rideMin)} min z ${R(s.dayMin)}. Resztę dnia stałeś w kolejce, siedziałeś na krzesełku albo wypinałeś dupę na śniegu, zapinając wiązania.`, `Jechałeś ${R(s.rideMin)} min z ${R(s.dayMin)}. Reszta to kolejki i zapinanie wiązań.`],
+  ] },
+  { w: 2, ok: (s) => s.count >= 1, t: (s) => [
+    [`${fmtNum(s.dist / 1000, 1)} km zjazdu. Uber Eats zrobił dziś więcej kilometrów z twoim jedzeniem.`, `${fmtNum(s.dist / 1000, 1)} km zjazdu. Mogło być gorzej. Nie wiem jak, ale mogło.`],
+    ['Widziałem gorszych. Na filmach „najgorsze wypadki na stoku”, w komentarzach pod spodem.', 'Widziałem gorszych. W filmach instruktażowych, w części „błędy”.'],
+    ['Deska kosztowała cię tyle, co tygodniowe zakupy. Była to najgorsza inwestycja od czasu kryptowalut twojego kolegi.', 'Deska kosztowała tyle, co zakupy na tydzień. Inwestycja się nie broni.'],
   ] },
 ];
 
@@ -455,6 +494,20 @@ function rng(seed) {
 // -> [tekst, ...] (do 3 obelg). day: klucz dnia (stały wybór), roll: numer losowania, hard: bez cenzury
 export function roastDay(s, day = '', roll = 0, hard = true) {
   if (!s || !s.count) return [];
+  s = { ...s };   // dodatkowe liczby do obelg
+  const runs = s.runs || [];
+  if (runs.length) {
+    const f = new Date(runs[0].tsr);
+    s.firstH = f.getHours(); s.firstM = f.getMinutes();
+    let gap = 0;
+    for (let k = 1; k < runs.length; k++) gap = Math.max(gap, (runs[k].tsr - runs[k - 1].tsr - (runs[k - 1].dur || 0) * 1000) / 60000);
+    s.gapMin = gap;
+    const last = runs[runs.length - 1];
+    s.dayMin = (last.tsr + (last.dur || 0) * 1000 - runs[0].tsr) / 60000;
+  }
+  s.rideMin = (s.rideS || 0) / 60;
+  s.avgV = s.rideS > 0 && s.dist > 0 ? s.dist / s.rideS * 3.6 : 0;
+  s.tpm = s.rideS > 0 && s.turns ? s.turns / (s.rideS / 60) : 0;
   let seed = roll * 7919;
   for (const ch of String(day)) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
   const rnd = rng(seed + 1);
@@ -479,10 +532,11 @@ export function roastDay(s, day = '', roll = 0, hard = true) {
 export function roastRun(r, hard = true) {
   const c = [];
   const pick = (a, b) => c.push(hard ? a : b);
-  if ((r.maxT || 0) - (r.maxH || 0) >= 10) pick('Na pięcie znowu siadłeś jak na kiblu.', 'Na pięcie znowu siadłeś.');
-  if ((r.turns || 0) >= 6 && (r.carve || 0) < 25) pick('Ślizgałeś się jak gówno po linoleum.', 'Więcej ślizgu niż jazdy.');
-  if ((r.turns || 0) >= 6 && (r.carve || 0) >= 75) pick('No dobra, to było nawet niezłe. Nie podniecaj się.', 'To było nawet niezłe. Nie podniecaj się.');
-  if (r.vmax && r.vmax < 25) pick('Ślimak by cię wyprzedził i jeszcze pokazał środkowy palec.', 'Ślimak by cię wyprzedził.');
-  if (!c.length) pick('Przeżyłeś. Gratulacje, minimum osiągnięte.', 'Przeżyłeś. Minimum osiągnięte.');
+  if ((r.maxT || 0) - (r.maxH || 0) >= 10) { pick('Na pięcie znowu siadłeś jak na kiblu.', 'Na pięcie znowu siadłeś.'); pick('Pięta płaska jak twoje żarty.', 'Pięta płaska jak twoje żarty.'); }
+  if ((r.turns || 0) >= 6 && (r.carve || 0) < 25) { pick('Ślizgałeś się jak gówno po linoleum.', 'Więcej ślizgu niż jazdy.'); pick('To nie był carving, to było zamiatanie. Weź jeszcze szufelkę.', 'To było zamiatanie, nie carving.'); }
+  if ((r.turns || 0) >= 6 && (r.carve || 0) >= 75) pick('No dobra, to było nawet niezłe. Nie podniecaj się, kurwa.', 'To było nawet niezłe. Nie podniecaj się.');
+  if (r.vmax && r.vmax < 25) { pick('Ślimak by cię wyprzedził i jeszcze pokazał środkowy palec.', 'Ślimak by cię wyprzedził.'); pick('Babcia z chodzikiem właśnie wysłała ci zaproszenie do wyścigu.', 'Babcia z chodzikiem chce się ścigać.'); }
+  if ((r.jumps || 0) && (r.air || 0) < 0.3) pick('To miał być skok? Kurwa, potknąłeś się o powietrze.', 'To miał być skok? Potknąłeś się o powietrze.');
+  if (!c.length) { pick('Przeżyłeś. Gratulacje, minimum osiągnięte.', 'Przeżyłeś. Minimum osiągnięte.'); pick('Nie było tragicznie. Było po prostu chujowo.', 'Nie było tragicznie. Było przeciętnie.'); }
   return c[Math.floor(((r.tsr || 0) / 1000) % c.length)];
 }
