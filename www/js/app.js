@@ -1,7 +1,7 @@
 // Snow — apka do trackera na deskę (i łyżwy). Ekrany: Dzień, Zjazd / Jazda, Mapa, Ustawienia.
 import {
   resolveTs, dayKey, daySummary, fmtNum, fmtDur, fmtClock, fmtDate, plural, runTip, coachRunText, coachJumpText,
-  skateSummary, skateTip, coachSkateText, coachLapText, SRC_TXT, SK_STRIDE, skSpeed, gLoad, dayPeakG, isImported,
+  skateSummary, skateTip, coachSkateText, coachLapText, SRC_TXT, SK_STRIDE, skSpeed, gLoad, dayPeakG, isImported, roastDay, roastRun,
 } from './logic.js';
 import { parseFile, findRuns, runReport, freshRuns, describe, imuStats } from './importer.js';
 import * as store from './store.js';
@@ -43,6 +43,9 @@ const settings = {
   skLap: store.getSetting('skLap', 0),            // długość kółka na lodowisku [m], 0 = nie wiem
   coachLaps: store.getSetting('coachLaps', false),
   kg: store.getSetting('kg', 0),                  // twoja masa [kg] do "co na tobie stoi", 0 = nie podano (70)
+  roast: store.getSetting('roast', true),         // karta "Obelgi dnia"
+  roastHard: store.getSetting('roastHard', true), // bez cenzury
+  roastCoach: store.getSetting('roastCoach', false), // trener dorzuca obelgę po zjeździe
 };
 function skOpts() {
   const c = store.getSetting('skStride', null);
@@ -341,7 +344,7 @@ async function onReport(d) {
   if (fresh) {
     if (d.t === 'run') {
       const run = S.sum && S.sum.runs.find((r) => r.key === rep.key);
-      coach.say(coachRunText(run || rep, run ? run.no : (S.sum ? S.sum.count : 1)));
+      coach.say(coachRunText(run || rep, run ? run.no : (S.sum ? S.sum.count : 1)) + (settings.roastCoach ? ' ' + roastRun(run || rep, settings.roastHard) : ''));
     } else if (d.t === 'skate') {
       const sk = S.sk && S.sk.ses.find((r) => r.key === rep.key);
       coach.say(coachSkateText(sk || rep, sk ? sk.no : 1));
@@ -610,6 +613,7 @@ function dayView() {
   if (!skate) html += '<div class="btns end"><button class="btn small" data-act="imp-open">Importuj zjazd</button></div>';
   if (hasSk && !skate) html += skateDay(k, today);
   if (S.peak && S.peak.g >= 1.3) html += peakCard(S.peak, today);
+  if (!skate && settings.roast && S.sum && S.sum.count) html += roastCard();
   const others = S.days.filter((dd) => dd !== S.day);
   if (others.length || !today) {
     html += `<section class="card list"><span class="h">Inne dni</span><div class="days">
@@ -634,6 +638,16 @@ const LOAD_SVG = {
 };
 const loadSvg = (id, i) => `<svg class="pk-o" style="animation-delay:${(i * 0.18).toFixed(2)}s" viewBox="0 0 64 40" width="58" height="36"
   fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">${LOAD_SVG[id] || ''}</svg>`;
+
+function roastCard() {
+  const lines = roastDay(S.sum, S.day, S.roastRoll || 0, settings.roastHard);
+  if (!lines.length) return '';
+  return `<section class="card roast">
+    <div class="row-between"><span class="h">Obelgi dnia</span><span class="roast-by">Snow ocenia</span></div>
+    <ol>${lines.map((t) => `<li>${esc(t)}</li>`).join('')}</ol>
+    <div class="btns"><button class="btn small" data-act="roast-more">Jeszcze raz</button><button class="btn small ghost" data-act="roast-say">Przeczytaj na głos</button></div>
+  </section>`;
+}
 
 function peakCard(p, today) {
   const kg = settings.kg || 70;
@@ -1116,6 +1130,9 @@ function settingsView() {
       <label class="sw"><span><b>Trasa GPS</b><small>Prędkość, dystans i mapa. Działa w tle, z powiadomieniem.</small></span><input type="checkbox" data-act="gps" ${settings.gps ? 'checked' : ''}></label>
       <label class="sw"><span><b>Trener w słuchawkach</b><small>Podsumowanie po każdym zjeździe i po skoku.</small></span><input type="checkbox" data-act="coach" ${settings.coach ? 'checked' : ''}></label>
       <div class="btns"><button class="btn ghost" data-act="coach-test">Test głosu</button></div>
+      <label class="sw"><span><b>Obelgi dnia</b><small>Snow analizuje, co zjebałeś, i cię bluzga. Karta na ekranie dnia.</small></span><input type="checkbox" data-act="roast" ${settings.roast ? 'checked' : ''}></label>
+      <label class="sw"><span><b>Bez cenzury</b><small>Wyłączone: ta sama złośliwość, bez przekleństw.</small></span><input type="checkbox" data-act="roastHard" ${settings.roastHard ? 'checked' : ''}></label>
+      <label class="sw"><span><b>Trener też bluzga</b><small>Po każdym zjeździe w słuchawkach jedna obelga.</small></span><input type="checkbox" data-act="roastCoach" ${settings.roastCoach ? 'checked' : ''}></label>
       <div class="findrow"><span class="dim">Twoja waga</span><input type="number" id="kgIn" inputmode="numeric" min="25" max="200" value="${settings.kg || ''}" placeholder="70"><span class="dim">kg</span><button class="btn" data-act="kg-set">Zapisz</button></div>
       <p class="dim">Do karty „Max przeciążenie”: ile musiałoby na tobie stać, żeby nogi czuły to samo.</p>
     </section>
@@ -1190,6 +1207,8 @@ async function onAct(el) {
     return undefined;
   }
   if (a === 'imp-open') return importSheet();
+  if (a === 'roast-more') { S.roastRoll = (S.roastRoll || 0) + 1; render(); return undefined; }
+  if (a === 'roast-say') { coach.say(roastDay(S.sum, S.day, S.roastRoll || 0, settings.roastHard).join(' '), true); return undefined; }
   if (a === 'imp-close') { document.querySelectorAll('.sheet').forEach((x) => x.remove()); return undefined; }
   if (a === 'imp-gps') return importFromGps();
   if (a === 'route-open') { S.routeId = el.dataset.id; return render(); }
@@ -1346,6 +1365,11 @@ async function onToggle(el) {
   if (a === 'coach') {
     settings.coach = el.checked;
     store.setSetting('coach', settings.coach);
+  }
+  if (a === 'roast' || a === 'roastHard' || a === 'roastCoach') {
+    settings[a] = el.checked;
+    store.setSetting(a, el.checked);
+    render();
   }
   if (a === 'coach-laps') {
     settings.coachLaps = el.checked;

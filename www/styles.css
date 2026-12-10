@@ -245,3 +245,10 @@ a { color: var(--toe); }
 .card.imp { display: flex; flex-direction: column; gap: 8px; }
 .imp-big { display: flex; align-items: baseline; gap: 8px; }
 .btn.wide { width: 100%; }
+
+/* Obelgi dnia */
+.card.roast { border: 1px solid rgba(255, 111, 111, .35); }
+.card.roast ol { margin: 10px 0 12px; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; }
+.card.roast li { font-size: 16px; line-height: 1.4; }
+.card.roast li::marker { color: #FF6F6F; font-weight: 800; }
+.roast-by { color: #FF6F6F; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }

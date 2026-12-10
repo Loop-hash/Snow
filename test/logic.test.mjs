@@ -118,3 +118,19 @@ console.log('logic: OK');
   assert.equal(dayPeakG([{ t: 'run', gmax: 2.1, key: 'a' }, { t: 'jump', imp: 4.5, key: 'b' }]).src, 'przy lądowaniu skoku');
   console.log('gLoad: OK');
 }
+
+// Obelgi dnia
+{
+  const { roastDay, roastRun } = await import('../www/js/logic.js');
+  const s = { count: 8, imu: 8, turns: 120, carved: 20, carvePct: 17, avgT: 34, avgH: 24, maxT: 48, maxH: 31, crashes: 2, vmax: 28, jumps: 0, air: 0, dist: 5400, gmax: 2.1, symmetry: 70, record: { deg: 48, run: 3 } };
+  const a = roastDay(s, '2026-12-12', 0, true);
+  assert.equal(a.length, 3);
+  assert.deepEqual(roastDay(s, '2026-12-12', 0, true), a, 'ten sam dzień = te same obelgi');
+  assert.notDeepEqual(roastDay(s, '2026-12-12', 1, true), a, 'jeszcze raz = inne');
+  const soft = roastDay(s, '2026-12-12', 0, false).join(' ');
+  assert.ok(!/kurw|chuj|jeb|gnoj|dupę|gówno|pierd/i.test(soft), 'łagodnie bez przekleństw: ' + soft);
+  assert.equal(roastDay({ count: 0 }, 'x').length, 0);
+  assert.ok(roastRun({ maxT: 50, maxH: 30, turns: 10, carve: 10, tsr: 5000 }).length > 5);
+  for (let k = 0; k < 30; k++) for (const t of roastDay(s, 'd' + k, k, false)) assert.ok(!/kurw|chuj|jeb/i.test(t));
+  console.log('roast: OK', a);
+}
