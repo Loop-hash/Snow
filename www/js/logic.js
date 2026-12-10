@@ -387,6 +387,47 @@ export function dayPeakG(reports) {
 const R = (n) => Math.round(n);
 // [bez cenzury, łagodnie]
 const ROASTS = [
+  // --- seria "ma piec" ---
+  { w: 6, ok: (s) => s.imu && s.avgT && s.avgH && s.avgT - s.avgH >= 5, t: (s) => [
+    ['Na pięcie wypinasz dupę jak pijany wujek na weselu, co szuka krzesła. Zegnij te jebane kolana.', 'Na pięcie wypinasz się jak wujek na weselu, co szuka krzesła. Zegnij kolana.'],
+    [`Pięta ${R(s.avgH)}°. Twoja pięta to jakiś kurwa żart. Deska kładzie się mocniej, jak ją rzucisz na parking.`, `Pięta ${R(s.avgH)}°. Deska kładzie się mocniej, jak ją rzucisz na parking.`],
+    ['Palce jeszcze jakoś, pięta to dramat. Jeździsz jak pół snowboardzisty i pół worka ziemniaków.', 'Palce jeszcze jakoś, pięta to dramat. Pół snowboardzisty, pół worka ziemniaków.'],
+  ] },
+  { w: 5, ok: (s) => s.imu && s.turns >= 20 && s.carvePct < 40, t: (s) => [
+    ['Nie umiesz ciąć, umiesz zamiatać. Weź miotłę, przynajmniej będziesz pożyteczny.', 'Nie umiesz ciąć, umiesz zamiatać. Weź miotłę, będziesz pożyteczny.'],
+    ['Kurwa, deska ma krawędzie. Stalowe. Za które zapłaciłeś. A ty dalej jeździsz na płasko jak na jebanej tacy.', 'Deska ma stalowe krawędzie, za które zapłaciłeś. A ty jeździsz na płasko jak na tacy.'],
+    [`Carving ${s.carvePct}%. To obraza dla słowa carving. I dla deski. I dla mnie, bo muszę to kurwa liczyć.`, `Carving ${s.carvePct}%. To obraza dla słowa carving. I dla mnie, bo muszę to liczyć.`],
+  ] },
+  { w: 5, ok: (s) => s.vmax > 5 && s.vmax < 45, t: (s) => [
+    [`${R(s.vmax)} km/h i myślisz, że jesteś szybki. Ja jestem zrobiony z ESP za 30 zł i mam więcej jaj.`, `${R(s.vmax)} km/h i myślisz, że jesteś szybki. Ja jestem z ESP za 30 zł i mam więcej odwagi.`],
+    ['Tak wolno, że GPS zgłupiał i zaczął pytać, czy żyjesz.', 'Tak wolno, że GPS zaczął pytać, czy żyjesz.'],
+    ['Ruszałeś się na tym stoku jak mucha w miodzie. Tylko mucha ma wymówkę.', 'Ruszałeś się jak mucha w miodzie. Tylko mucha ma wymówkę.'],
+  ] },
+  { w: 6, ok: (s) => s.crashes >= 1, t: (s) => [
+    [`${s.crashes} ${plural(s.crashes, ['gleba', 'gleby', 'gleb'])}. Spierdoliłeś się tyle razy, że śnieg ma już odcisk twojego ryja.`, `${s.crashes} ${plural(s.crashes, ['upadek', 'upadki', 'upadków'])}. Śnieg ma już odcisk twojej twarzy.`],
+    ['Twoja dupa przejechała dziś więcej stoku niż deska.', 'Twoje siedzenie przejechało dziś więcej stoku niż deska.'],
+    ['Jak ktoś pyta, co robisz na stoku, mów, że testujesz grawitację. Brzmi lepiej niż „wypierdalam się”.', 'Jak ktoś pyta, co robisz na stoku, mów, że testujesz grawitację. Brzmi lepiej niż „ciągle się przewracam”.'],
+  ] },
+  { w: 5, ok: (s) => s.jumps >= 1, t: (s) => [
+    ['Twoje 180 to w praktyce 90 i modlitwa. Modlitwy nikt nie wysłuchał.', 'Twoje 180 to w praktyce 90 i modlitwa. Nikt jej nie wysłuchał.'],
+    ['Odbiłeś się na trzy centymetry. Krawężnik pod blokiem to dla ciebie big air.', 'Odbiłeś się na trzy centymetry. Krawężnik pod blokiem to dla ciebie big air.'],
+    ['Ten skok wyglądał jak pierdnięcie: głośno, krótko i wszyscy udają, że nie widzieli.', 'Ten skok był jak kichnięcie: krótko, głośno i wszyscy udają, że nie widzieli.'],
+  ] },
+  { w: 5, ok: (s) => s.count >= 1 && s.count <= 6, t: (s) => [
+    [`Karnet za 200 zł, a ty zjechałeś ${s.count} ${plural(s.count, ['raz', 'razy', 'razy'])}. Gratuluję, właśnie przepierdoliłeś ${R(200 / s.count)} zł za zjazd.`, `Karnet za 200 zł, a ty zjechałeś ${s.count} ${plural(s.count, ['raz', 'razy', 'razy'])}. To ${R(200 / s.count)} zł za zjazd.`],
+  ] },
+  { w: 4, ok: (s) => s.gapMin >= 30 || (s.dayMin > 0 && s.rideMin / s.dayMin < 0.2 && s.count >= 3), t: () => [
+    ['Więcej siedziałeś na dupie w knajpie niż stałeś na desce, ty leniwy kawałku chuja.', 'Więcej siedziałeś w knajpie niż stałeś na desce, leniu.'],
+  ] },
+  { w: 4, ok: (s) => s.imu >= 1, t: () => [
+    ['Zbudowałeś mnie, żeby się dowiedzieć, że jesteś cienki. Mogłem ci to powiedzieć za darmo.', 'Zbudowałeś mnie, żeby się dowiedzieć, że jesteś cienki. Powiedziałbym ci za darmo.'],
+    ['Deska wybacza wszystko. Ciebie już nie.', 'Deska wybacza wszystko. Ciebie już nie.'],
+    ['Lutowałeś mnie kilka godzin, żebym oglądał takie gówno. Jestem rozczarowany swoim twórcą.', 'Lutowałeś mnie kilka godzin, żebym oglądał takie coś. Jestem rozczarowany swoim twórcą.'],
+  ] },
+  { w: 3, ok: (s) => s.imu && s.turns >= 20 && s.carvePct >= 65 && !s.crashes, t: () => [
+    ['Dziś było dobrze. Aż się wkurwiłem, że nie mam się do czego przyczepić.', 'Dziś było dobrze. Aż się zdenerwowałem, że nie mam się do czego przyczepić.'],
+    ['Czysto. Kto jechał na twojej desce i gdzie zakopałeś ciało?', 'Czysto. Kto jechał na twojej desce zamiast ciebie?'],
+  ] },
   { w: 6, ok: (s) => s.imu && s.avgT && s.avgH && s.avgT - s.avgH >= 5, t: (s) => [
     [`Pięta ${R(s.avgH)}°, palce ${R(s.avgT)}°. Na pięcie siadasz jak dziadek na sedesie po bigosie. Kolana zginaj, kurwa, nie dupę wypinaj.`, `Pięta ${R(s.avgH)}°, palce ${R(s.avgT)}°. Na pięcie siadasz jak dziadek na leżaku. Kolana, nie biodra.`],
     [`${R(s.avgT - s.avgH)}° różnicy między palcami a piętą. Masz jedną nogę od snowboardzisty, a drugą od manekina z Decathlonu.`, `${R(s.avgT - s.avgH)}° różnicy między stronami. Jedna noga jeździ, druga się przygląda.`],
@@ -489,6 +530,18 @@ const ROASTS = [
   ] },
 ];
 
+// temat reguły: żeby jednego dnia nie dostać dwóch obelg o pięcie
+function topic(r) {
+  const f = r.ok.toString();
+  if (/avgT - s\.avgH|maxH/.test(f)) return 'heel';
+  if (/carvePct </.test(f)) return 'carve';
+  if (/vmax > 5/.test(f)) return 'slow';
+  if (/crashes >= 1/.test(f)) return 'crash';
+  if (/gapMin|rideMin/.test(f)) return 'lazy';
+  if (/jumps/.test(f)) return 'jump';
+  return f;
+}
+
 function rng(seed) {
   let x = seed >>> 0 || 1;
   return () => { x ^= x << 13; x >>>= 0; x ^= x >> 17; x ^= x << 5; x >>>= 0; return x / 4294967296; };
@@ -524,8 +577,9 @@ export function roastDay(s, day = '', roll = 0, hard = true) {
     let k = 0;
     while (k < pool.length - 1 && (x -= pool[k].w) > 0) k++;
     const p = pool.splice(k, 1)[0];
-    if (used.has(p.rule)) continue;   // jedna obelga na regułę
-    used.add(p.rule);
+    const key = topic(p.rule);
+    if (used.has(key)) continue;   // jedna obelga na temat
+    used.add(key);
     out.push(p.txt);
   }
   return out;
@@ -540,6 +594,9 @@ export function roastRun(r, hard = true) {
   if ((r.turns || 0) >= 6 && (r.carve || 0) >= 75) pick('No dobra, to było nawet niezłe. Nie podniecaj się, kurwa.', 'To było nawet niezłe. Nie podniecaj się.');
   if (r.vmax && r.vmax < 25) { pick('Ślimak by cię wyprzedził i jeszcze pokazał środkowy palec.', 'Ślimak by cię wyprzedził.'); pick('Babcia z chodzikiem właśnie wysłała ci zaproszenie do wyścigu.', 'Babcia z chodzikiem chce się ścigać.'); }
   if ((r.jumps || 0) && (r.air || 0) < 0.3) pick('To miał być skok? Kurwa, potknąłeś się o powietrze.', 'To miał być skok? Potknąłeś się o powietrze.');
+  if ((r.maxT || 0) - (r.maxH || 0) >= 10) pick('Zegnij te jebane kolana na pięcie.', 'Zegnij kolana na pięcie.');
+  if ((r.turns || 0) >= 6 && (r.carve || 0) < 35) pick('Weź miotłę, przynajmniej będziesz pożyteczny.', 'Weź miotłę, będziesz pożyteczny.');
+  if (r.vmax && r.vmax < 30) pick('GPS pyta, czy żyjesz.', 'GPS pyta, czy żyjesz.');
   if (!c.length) { pick('Przeżyłeś. Gratulacje, minimum osiągnięte.', 'Przeżyłeś. Minimum osiągnięte.'); pick('Nie było tragicznie. Było po prostu chujowo.', 'Nie było tragicznie. Było przeciętnie.'); }
   return c[Math.floor(((r.tsr || 0) / 1000) % c.length)];
 }
