@@ -473,6 +473,9 @@ const ROASTS = [
   { w: 3, ok: (s) => s.firstH >= 12, t: (s) => [
     [`Pierwszy zjazd o ${s.firstH}:${String(s.firstM).padStart(2, '0')}. Rano śnieg był idealny. Ty byłeś w łóżku, leniwy chuju.`, `Pierwszy zjazd o ${s.firstH}:${String(s.firstM).padStart(2, '0')}. Najlepszy śnieg przespałeś.`],
   ] },
+  { w: 3, ok: (s) => s.firstH >= 16, t: (s) => [
+    [`Jazda przy lampach od ${s.firstH}:${String(s.firstM).padStart(2, '0')}. Liczyłeś, że po ciemku nikt nie zobaczy twojego krzywego ryja? Widać. Lampy są mocne.`, `Jazda przy lampach od ${s.firstH}:${String(s.firstM).padStart(2, '0')}. Liczyłeś, że po ciemku nie widać, jak jeździsz? Widać.`],
+  ] },
   { w: 3, ok: (s) => s.gapMin >= 45, t: (s) => [
     [`Najdłuższa przerwa ${R(s.gapMin)} min. Przyjechałeś na stok czy na grzańca?`, `Najdłuższa przerwa ${R(s.gapMin)} min. Przyjechałeś na stok czy do knajpy?`],
   ] },
