@@ -46,6 +46,7 @@ const settings = {
   roast: store.getSetting('roast', true),         // karta "Obelgi dnia"
   roastHard: store.getSetting('roastHard', true), // bez cenzury
   roastCoach: store.getSetting('roastCoach', false), // trener dorzuca obelgę po zjeździe
+  autoGps: store.getSetting('autoGps', true),     // zjazdy z samego GPS na bieżąco (Snow w kieszeni / bez Snowa)
 };
 function skOpts() {
   const c = store.getSetting('skStride', null);
@@ -900,6 +901,30 @@ function gpsCandidates() {   // zjazdy w śladzie GPS tego dnia, których jeszcz
   const have = S.sum ? S.sum.runs : [];
   return freshRuns(findRuns(S.pts.filter((p) => p.src !== 'gpx')), have);
 }
+// Zjazdy z samego GPS telefonu na bieżąco: gdy Snow ich nie łapie (w kieszeni, rozładowany, w domu).
+// Zjazd dodajemy dopiero ponad 3,5 min po jego końcu, żeby krótki postój na stoku nie pociął go na dwa.
+let autoBusy = false;
+async function autoGpsRuns() {
+  if (!settings.autoGps || !settings.gps || autoBusy) return;
+  autoBusy = true;
+  try {
+    const day = dayKey(Date.now());
+    const pts = (await store.gpsOfDay(day)).filter((p) => p.src !== 'gpx');
+    if (pts.length < 60) return;
+    const reps = (await store.reportsOfDay(day)).filter((r) => r.t === 'run');
+    const runs = freshRuns(findRuns(pts).filter((r) => Date.now() - r.t1 > 210000), reps);
+    if (!runs.length) return;
+    await saveImported(runs, 'gps', null);
+    if (S.day === day) await loadDay();
+    const n = (S.day === day && S.sum) ? S.sum.count : reps.length + runs.length;
+    const r = runs[runs.length - 1];
+    log(`GPS: dodano ${runs.length} ${plural(runs.length, ['zjazd', 'zjazdy', 'zjazdów'])} z samego GPS`);
+    toast(`Zjazd z GPS dodany: ${fmtDur(r.dur)}, ${Math.round(r.vmax)} km/h`);
+    coach.say(`Zjazd ${n} z GPS. ${Math.round(r.dur / 60) ? Math.round(r.dur / 60) + ' minut, ' : ''}${fmtNum(r.dist / 1000, 1).replace('.', ',')} kilometra, maksymalnie ${Math.round(r.vmax)} na godzinę.${settings.roastCoach ? ' ' + roastRun({ vmax: r.vmax, tsr: r.t0 }, settings.roastHard) : ''}`);
+    render();
+  } finally { autoBusy = false; }
+}
+
 function importSheet() {
   document.querySelectorAll('.sheet').forEach((x) => x.remove());
   const n = gpsCandidates().length;
@@ -1130,6 +1155,7 @@ function settingsView() {
       <label class="sw"><span><b>Trasa GPS</b><small>Prędkość, dystans i mapa. Działa w tle, z powiadomieniem.</small></span><input type="checkbox" data-act="gps" ${settings.gps ? 'checked' : ''}></label>
       <label class="sw"><span><b>Trener w słuchawkach</b><small>Podsumowanie po każdym zjeździe i po skoku.</small></span><input type="checkbox" data-act="coach" ${settings.coach ? 'checked' : ''}></label>
       <div class="btns"><button class="btn ghost" data-act="coach-test">Test głosu</button></div>
+      <label class="sw"><span><b>Zjazdy z samego GPS</b><small>Gdy Snow ich nie łapie (np. w kieszeni), apka sama wycina zjazdy z trasy GPS, kilka minut po każdym.</small></span><input type="checkbox" data-act="autoGps" ${settings.autoGps ? 'checked' : ''}></label>
       <label class="sw"><span><b>Obelgi dnia</b><small>Snow analizuje, co zjebałeś, i cię bluzga. Karta na ekranie dnia.</small></span><input type="checkbox" data-act="roast" ${settings.roast ? 'checked' : ''}></label>
       <label class="sw"><span><b>Bez cenzury</b><small>Wyłączone: ta sama złośliwość, bez przekleństw.</small></span><input type="checkbox" data-act="roastHard" ${settings.roastHard ? 'checked' : ''}></label>
       <label class="sw"><span><b>Trener też bluzga</b><small>Po każdym zjeździe w słuchawkach jedna obelga.</small></span><input type="checkbox" data-act="roastCoach" ${settings.roastCoach ? 'checked' : ''}></label>
@@ -1366,7 +1392,7 @@ async function onToggle(el) {
     settings.coach = el.checked;
     store.setSetting('coach', settings.coach);
   }
-  if (a === 'roast' || a === 'roastHard' || a === 'roastCoach') {
+  if (a === 'roast' || a === 'roastHard' || a === 'roastCoach' || a === 'autoGps') {
     settings[a] = el.checked;
     store.setSetting(a, el.checked);
     render();
@@ -1505,6 +1531,7 @@ async function boot() {
   }
   render();
   rdb.rebuild().then((ch2) => { if (ch2) { log(`Trasy przeliczone: ${rdb.routes().length}`); render(); } }).catch((e) => log('Trasy: ' + e.message));
+  setInterval(() => { autoGpsRuns().catch((e) => log('GPS zjazdy: ' + e.message)); }, 45000);
   let lastToday = dayKey(Date.now());
   setInterval(() => {
     const today = dayKey(Date.now());
